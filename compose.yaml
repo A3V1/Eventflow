@@ -1,0 +1,129 @@
+x-env: &env
+  DATABASE_URL: postgres://eventflow:local@db/eventflow?sslmode=disable&pool_max_conns=10
+  KAFKA_BROKERS: kafka:9092
+  REDIS_ADDR: redis:6379
+  ADDR: ":8080"
+  TRACE_URL: http://jaeger:4318/v1/traces
+
+x-service: &service
+  build: .
+  restart: on-failure
+  environment: *env
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    topics:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: eventflow
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: eventflow
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U eventflow -d eventflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    build: .
+    environment: *env
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - broker:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null"]
+      interval: 10s
+      timeout: 12s
+      retries: 18
+  topics:
+    build: .
+    environment: *env
+    command: ["topics"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+  gateway:
+    <<: *service
+    command: ["gateway"]
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      <<: *env
+      API_KEY: ${API_KEY:-local-demo}
+      ADMIN_KEY: ${ADMIN_KEY:-local-admin}
+      RATE_LIMIT: ${RATE_LIMIT:-200}
+  publisher:
+    <<: *service
+    command: ["publisher"]
+  inventory:
+    <<: *service
+    command: ["inventory"]
+  payment:
+    <<: *service
+    command: ["payment"]
+  order:
+    <<: *service
+    command: ["order"]
+  notification:
+    <<: *service
+    command: ["notification"]
+  ingestion:
+    <<: *service
+    command: ["ingestion"]
+  jaeger:
+    image: jaegertracing/all-in-one:1.67.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["127.0.0.1:16686:16686"]
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+  grafana:
+    image: grafana/grafana:11.6.0
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/eventflow.json
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/eventflow.json:/dashboards/eventflow.json:ro
+volumes:
+  data: {}
+  broker: {}
