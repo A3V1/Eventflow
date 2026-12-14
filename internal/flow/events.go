@@ -86,33 +86,61 @@ func traceParent(ctx context.Context) string {
 }
 
 func queue(ctx context.Context, tx pgx.Tx, id string) error {
-	_, err := tx.Exec(ctx, "INSERT INTO events.outbox(event_id,traceparent) VALUES($1,$2)", id, traceParent(ctx))
+	_, err := tx.Exec(ctx, insertOutbox, id, traceParent(ctx))
 	return err
 }
 
-// The immutable envelope and its first delivery are inserted in the caller's transaction.
-func emit(ctx context.Context, tx pgx.Tx, e Event) error {
-	e.Version = 1
-	if e.ID == "" {
-		e.ID = uuid.NewString()
-	}
-	topic := routes[e.Kind]
-	if topic == "" {
-		return fmt.Errorf("missing route for %s", e.Kind)
-	}
-	key := e.Entity
+func (e Event) destination() (topic, key string) {
+	topic, key = routes[e.Kind], e.Entity
 	if topic == inventoryTopic {
 		key = e.Purchase.SKU
 	}
 	if topic == deadTopic {
 		key = e.ID
 	}
+	return topic, key
+}
+
+const insertHistory = `INSERT INTO events.history(id,entity,topic,partition_key,envelope)
+ VALUES($1,$2,$3,$4,$5)`
+const insertOutbox = "INSERT INTO events.outbox(event_id,traceparent) VALUES($1,$2)"
+
+// Internally generated events always have fresh IDs. A collision must roll
+// back the business transaction rather than silently skipping its delivery.
+func enqueue(b *pgx.Batch, e Event, parent string) error {
+	e.Version, e.ID = 1, uuid.NewString()
+	topic, key := e.destination()
+	if topic == "" {
+		return fmt.Errorf("missing route for %s", e.Kind)
+	}
 	body, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO events.history(id,entity,topic,partition_key,envelope)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING`, e.ID, e.Entity, topic, key, body)
+	b.Queue(insertHistory, e.ID, e.Entity, topic, key, body)
+	b.Queue(insertOutbox, e.ID, parent)
+	return nil
+}
+
+// Caller-supplied IDs require content comparison on redelivery.
+func emit(ctx context.Context, tx pgx.Tx, e Event) error {
+	if e.ID == "" {
+		var b pgx.Batch
+		if err := enqueue(&b, e, traceParent(ctx)); err != nil {
+			return err
+		}
+		return tx.SendBatch(ctx, &b).Close()
+	}
+	e.Version = 1
+	topic, key := e.destination()
+	if topic == "" {
+		return fmt.Errorf("missing route for %s", e.Kind)
+	}
+	body, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, insertHistory+" ON CONFLICT(id) DO NOTHING", e.ID, e.Entity, topic, key, body)
 	if err != nil {
 		return err
 	}

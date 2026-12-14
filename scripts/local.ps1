@@ -1,9 +1,18 @@
 # Runs the workspace-local portable Windows distribution. No system services.
-param([switch]$Smoke, [switch]$NoBrowser, [switch]$Stop)
+param([switch]$Benchmark, [switch]$Compare, [switch]$Smoke, [switch]$NoBrowser, [switch]$Stop)
 $ErrorActionPreference = 'Stop'
+if ($Compare) { $Benchmark = $true }
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root '.tools'
-$signal = Join-Path $tools 'native\workers.signal'
+$data = 'native'
+if ($Benchmark) {
+    if ($Smoke -or $Stop) { throw 'Use -Benchmark on its own' }
+    $data = 'bench-' + [guid]::NewGuid().ToString('N')
+    $env:RATE_LIMIT = '20000'
+    $env:TRACE_URL = ''
+    $env:PATH = "$tools\go\bin;$tools\k6-v1.3.0-windows-amd64;$env:PATH"
+}
+$signal = Join-Path $tools "$data\workers.signal"
 if ($Stop) {
     if (Test-Path -LiteralPath $signal) {
         [System.IO.File]::WriteAllText($signal, 'stop')
@@ -15,13 +24,19 @@ Push-Location $tools
 $children = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 $postgres = $null
 $running = $false
+$byRole = @{}
 function Start-FlowProcess([string]$Name,[string]$File,[string]$Arguments) {
-    $child = Start-Process -WindowStyle Hidden -FilePath $File -ArgumentList $Arguments -PassThru -WorkingDirectory $tools -RedirectStandardOutput "native/$Name.log" -RedirectStandardError "native/$Name.err"
-    $children.Add($child)
+    $child = Start-Process -WindowStyle Hidden -FilePath $File -ArgumentList $Arguments -PassThru -WorkingDirectory $tools -RedirectStandardOutput "$tools/$data/$Name.log" -RedirectStandardError "$tools/$data/$Name.err"
+    if ($byRole.ContainsKey($Name)) {
+        $children[$children.IndexOf($byRole[$Name])] = $child
+    } else {
+        $children.Add($child)
+    }
+    $byRole[$Name] = $child
 }
 function Assert-FlowRunning {
     foreach ($child in $children) {
-        if ($child.HasExited) { throw "Process $($child.Id) exited. Check $tools\native logs." }
+        if ($child.HasExited) { throw "Process $($child.Id) exited. Check $tools\$data logs." }
     }
 }
 function Wait-FlowPort([int]$Port) {
@@ -43,7 +58,7 @@ try {
     if (!$java -or !(Test-Path $redis) -or !(Test-Path $kafka) -or !(Test-Path 'pg/bin/postgres.exe')) {
         throw 'Missing workspace-local dependencies. Use docker compose up --build in a fresh checkout.'
     }
-    if (!(Test-Path 'native')) { New-Item -ItemType Directory 'native' | Out-Null }
+    if (!(Test-Path $data)) { New-Item -ItemType Directory $data | Out-Null }
     foreach ($port in (55440,56379,59092,59093) + (8080..8086)) {
         $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$port)
         try { $probe.Start() } catch { throw "Port $port is busy. Stop the other instance first." } finally { $probe.Stop() }
@@ -55,24 +70,24 @@ try {
         if ($LASTEXITCODE) { throw 'Go build failed' }
     } finally { Pop-Location }
 
-    if (!(Test-Path 'native/password')) { [guid]::NewGuid().ToString('N') | Set-Content -Encoding ascii native/password }
-    $secret = (Get-Content -Raw native/password).Trim()
+    if (!(Test-Path "$data/password")) { [guid]::NewGuid().ToString('N') | Set-Content -Encoding ascii $data/password }
+    $secret = (Get-Content -Raw $data/password).Trim()
     $env:DATABASE_URL = "postgres://postgres:$secret@127.0.0.1:55440/postgres?sslmode=disable&pool_max_conns=10"
     $env:REDIS_ADDR = '127.0.0.1:56379'
     $env:KAFKA_BROKERS = '127.0.0.1:59092'
     if (!$env:API_KEY) { $env:API_KEY = 'local-demo' }
     if (!$env:ADMIN_KEY) { $env:ADMIN_KEY = 'local-admin' }
-    if (!(Test-Path 'native/postgres/PG_VERSION')) {
-        & .\pg\bin\initdb.exe -D native/postgres -U postgres -A scram-sha-256 --pwfile=native/password -E UTF8 --locale=C
+    if (!(Test-Path "$data/postgres/PG_VERSION")) {
+        & .\pg\bin\initdb.exe -D $data/postgres -U postgres -A scram-sha-256 --pwfile=$data/password -E UTF8 --locale=C
         if ($LASTEXITCODE) { throw 'Database initialization failed' }
     }
-    $postgres = Start-Process -WindowStyle Hidden -FilePath .\pg\bin\postgres.exe -WorkingDirectory $tools -ArgumentList '-D native/postgres -h 127.0.0.1 -p 55440' -PassThru -RedirectStandardError native/postgres.log
+    $postgres = Start-Process -WindowStyle Hidden -FilePath .\pg\bin\postgres.exe -WorkingDirectory $tools -ArgumentList "-D $data/postgres -h 127.0.0.1 -p 55440" -PassThru -RedirectStandardError $data/postgres.log
     Wait-FlowPort 55440
     & .\service.exe migrate
     if ($LASTEXITCODE) { throw 'Database migration failed' }
-    Start-FlowProcess redis $redis '--bind 127.0.0.1 --port 56379 --dir native --save ""'
+    Start-FlowProcess redis $redis "--bind 127.0.0.1 --port 56379 --dir $data --save `"`""
     Wait-FlowPort 56379
-    @'
+    @"
 process.roles=broker,controller
 node.id=1
 controller.quorum.voters=1@127.0.0.1:59093
@@ -81,20 +96,20 @@ advertised.listeners=PLAINTEXT://127.0.0.1:59092
 inter.broker.listener.name=PLAINTEXT
 controller.listener.names=CONTROLLER
 listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-log.dirs=native/kafka
+log.dirs=$data/kafka
 offsets.topic.replication.factor=1
 group.initial.rebalance.delay.ms=0
 transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
 auto.create.topics.enable=false
-'@ | Set-Content -Encoding ascii native/server.properties
-    $javaArgs = @('-Xms128m','-Xmx512m','-Djava.io.tmpdir=native','-Dkafka.logs.dir=native',"-Dlog4j.configuration=file:$kafka/config/log4j.properties",'-cp',"$kafka/libs/*")
-    if (!(Test-Path 'native/kafka/meta.properties')) {
-        & $java @javaArgs kafka.tools.StorageTool format -t MkU3OEVBNTcwNTJENDM2Qk -c native/server.properties > native/format.log
+"@ | Set-Content -Encoding ascii $data/server.properties
+    $javaArgs = @('-Xms128m','-Xmx512m',"-Djava.io.tmpdir=$data","-Dkafka.logs.dir=$data","-Dlog4j.configuration=file:$kafka/config/log4j.properties",'-cp',"$kafka/libs/*")
+    if (!(Test-Path "$data/kafka/meta.properties")) {
+        & $java @javaArgs kafka.tools.StorageTool format -t MkU3OEVBNTcwNTJENDM2Qk -c $data/server.properties > $data/format.log
         if ($LASTEXITCODE) { throw 'Kafka initialization failed' }
     }
     Write-Host 'Starting Apache Kafka and preparing topics...'
-    Start-FlowProcess kafka $java (($javaArgs -join ' ') + ' kafka.Kafka native/server.properties')
+    Start-FlowProcess kafka $java (($javaArgs -join ' ') + " kafka.Kafka $data/server.properties")
     Wait-FlowPort 59092
     & .\service.exe topics
     if ($LASTEXITCODE) { throw 'Topic creation failed' }
@@ -109,7 +124,26 @@ auto.create.topics.enable=false
     }
     Wait-FlowPort 8080
     Write-Host 'EventFlow is running. Dashboard: http://127.0.0.1:8080/  Press Ctrl+C to stop.'
-    if ($Smoke) {
+    if ($Benchmark) {
+        $env:BENCH_DATABASE_URL = $env:DATABASE_URL
+        & "$PSScriptRoot\benchmark.ps1" -Compare:$Compare -Crash {
+            param($role)
+            $child = $byRole[$role]
+            $child.Kill()
+            if (!$child.WaitForExit(5000)) { throw "Failed to stop $role" }
+        } -Restart {
+            param($role)
+            if ($role -eq 'kafka') {
+                Start-FlowProcess kafka $java (($javaArgs -join ' ') + " kafka.Kafka $data/server.properties")
+                Wait-FlowPort 59092
+            } elseif ($role -eq 'payment') {
+                $env:ADDR = '127.0.0.1:8083'
+                Start-FlowProcess payment "$tools\service.exe" payment
+                Wait-FlowPort 8083
+            }
+        }
+        Assert-FlowRunning
+    } elseif ($Smoke) {
         & "$PSScriptRoot\smoke.ps1"
         Assert-FlowRunning
     } else {
@@ -137,7 +171,7 @@ auto.create.topics.enable=false
         if (!$children[$i].HasExited) { Stop-Process -InputObject $children[$i] -ErrorAction SilentlyContinue }
     }
     if ($postgres -and !$postgres.HasExited) {
-        & .\pg\bin\pg_ctl.exe -D native/postgres -m fast -t 10 stop
+        & .\pg\bin\pg_ctl.exe -D $data/postgres -m fast -t 10 stop
     }
     Pop-Location
 }

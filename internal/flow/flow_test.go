@@ -17,6 +17,8 @@ import (
 	"eventflow/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
 	sdk "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -207,10 +209,47 @@ func TestDistributedFlashSale(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	// Lose the inventory generation after SQL commits. A new member must
+	// replay from the previous offset without reserving stock twice.
+	rejoined := make(chan struct{})
+	var firstMember string
+	broker.ControlKey(int16(kmsg.OffsetCommit), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		commit := req.(*kmsg.OffsetCommitRequest)
+		if commit.Group != "eventflow-v1-inventory" {
+			return nil, nil, false
+		}
+		if firstMember != "" {
+			if firstMember != commit.MemberID {
+				broker.DropControl()
+				close(rejoined)
+			}
+			return nil, nil, false
+		}
+		firstMember = commit.MemberID
+		broker.KeepControl()
+		resp := commit.ResponseKind().(*kmsg.OffsetCommitResponse)
+		for _, topic := range commit.Topics {
+			out := kmsg.OffsetCommitResponseTopic{Topic: topic.Topic, TopicID: topic.TopicID}
+			for _, p := range topic.Partitions {
+				out.Partitions = append(out.Partitions, kmsg.OffsetCommitResponseTopicPartition{
+					Partition: p.Partition, ErrorCode: kerr.IllegalGeneration.Code,
+				})
+			}
+			resp.Topics = append(resp.Topics, out)
+		}
+		return resp, nil, true
+	})
 	for role := range flow.Consumers {
 		g.Go(func() error { return s.Consume(workers, role) })
 	}
 	g.Go(func() error { return s.Publish(workers) })
+	select {
+	case <-rejoined:
+	case <-time.After(15 * time.Second):
+		t.Fatal("inventory did not rejoin after a rejected commit")
+	case <-workers.Done():
+		t.Fatal("worker exited after a rejected commit")
+	}
 	eventually("SELECT count(*) FROM messaging.notifications", 20)
 	var snap struct{ Total, Confirmed, Stock, Processed int }
 	if err = json.Unmarshal([]byte(must("GET", "/dashboard", "", "", 200)), &snap); err != nil || snap.Total != 20 || snap.Confirmed != 5 || snap.Stock != 0 || snap.Processed < 20 {

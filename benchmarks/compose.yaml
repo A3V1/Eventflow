@@ -1,0 +1,25 @@
+# Only used with the launcher's unique, disposable project name.
+services:
+  db:
+    ports: ["127.0.0.1:55440:5432"]
+  gateway:
+    environment:
+      TRACE_URL: ""
+  publisher:
+    environment:
+      TRACE_URL: ""
+  inventory:
+    environment:
+      TRACE_URL: ""
+  payment:
+    environment:
+      TRACE_URL: ""
+  order:
+    environment:
+      TRACE_URL: ""
+  notification:
+    environment:
+      TRACE_URL: ""
+  ingestion:
+    environment:
+      TRACE_URL: ""

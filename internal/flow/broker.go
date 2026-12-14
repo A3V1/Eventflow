@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"time"
 
 	"github.com/google/uuid"
@@ -136,18 +137,36 @@ func (s *Service) Consume(ctx context.Context, role string) error {
 	if !ok {
 		return fmt.Errorf("unknown worker %q", role)
 	}
-	client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.ConsumerGroup("eventflow-v1-"+role),
-		kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
-		kgo.SessionTimeout(12*time.Second), kgo.HeartbeatInterval(3*time.Second))
-	if err != nil {
-		return err
+	for ctx.Err() == nil {
+		client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.ConsumerGroup("eventflow-v1-"+role),
+			kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
+			kgo.SessionTimeout(12*time.Second), kgo.HeartbeatInterval(3*time.Second))
+		if err != nil {
+			return err
+		}
+		rejoin, err := s.consumeSession(ctx, client, role)
+		client.CloseAllowingRebalance()
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !rejoin {
+			return err
+		}
+		slog.Warn("offset commit failed, rejoining group", "role", role, "error", err)
+		activity.WithLabelValues(role, "rejoin").Inc()
+		wait(ctx, time.Second)
 	}
-	defer client.CloseAllowingRebalance()
+	return nil
+}
+
+// A failed commit may already have reached Kafka. Rejoin with a fresh client
+// at the durable offset. The inbox absorbs any redelivered business effects.
+func (s *Service) consumeSession(ctx context.Context, client *kgo.Client, role string) (rejoin bool, err error) {
 	for ctx.Err() == nil {
 		fetch := client.PollRecords(ctx, 32)
 		for _, e := range fetch.Errors() {
 			if ctx.Err() == nil {
-				slog.Warn("fetch failed", "topic", topic, "error", e.Err)
+				slog.Warn("fetch failed", "topic", e.Topic, "error", e.Err)
 			}
 		}
 		// Parallelize across partitions only. Never advance past an unpersisted error.
@@ -160,6 +179,15 @@ func (s *Service) Consume(ctx context.Context, role string) error {
 			}
 			last = append(last, p.Records[len(p.Records)-1])
 			group.Go(func() error {
+				if len(p.Records) > 1 {
+					err := s.deliverBatch(gctx, role, p.Records)
+					if err == nil || gctx.Err() != nil {
+						return err
+					}
+					// The transaction rolled back or its outcome is uncertain.
+					// Replay in order to isolate the failed record for the DLQ.
+					activity.WithLabelValues(role, "batch_fallback").Inc()
+				}
 				for _, r := range p.Records {
 					if err := s.deliver(gctx, role, r); err != nil {
 						return err
@@ -168,38 +196,59 @@ func (s *Service) Consume(ctx context.Context, role string) error {
 				return nil
 			})
 		})
-		err = group.Wait()
-		if err == nil && len(last) > 0 {
-			err = client.CommitRecords(ctx, last...)
+		if err := group.Wait(); err != nil {
+			return false, err
+		}
+		if len(last) > 0 {
+			if err := client.CommitRecords(ctx, last...); err != nil {
+				var network net.Error
+				retry := errors.As(err, &network) || kerr.IsRetriable(err) ||
+					errors.Is(err, kerr.IllegalGeneration) || errors.Is(err, kerr.UnknownMemberID) ||
+					errors.Is(err, kerr.RebalanceInProgress)
+				return retry, err
+			}
 		}
 		client.AllowRebalance()
-		if ctx.Err() != nil {
-			return nil
-		}
-		// Close the group member on any failed commit. A new member must
-		// resume at the last durable offset rather than polling further.
-		if err != nil {
-			return err
-		}
 		if len(fetch.Errors()) > 0 {
 			wait(ctx, 500*time.Millisecond)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 const attempts = 4
 
-func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error {
+func consumerSpan(ctx context.Context, role string, r *kgo.Record) (context.Context, trace.Span) {
 	carrier := propagation.MapCarrier{}
 	for _, h := range r.Headers {
 		if h.Key == "traceparent" {
 			carrier.Set(h.Key, string(h.Value))
 		}
 	}
-	ctx, span := otel.Tracer("eventflow").Start(propagationFormat.Extract(ctx, carrier), role+" consume",
+	return otel.Tracer("eventflow").Start(propagationFormat.Extract(ctx, carrier), role+" consume",
 		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attribute.String("messaging.destination.name", r.Topic)))
+}
+
+func (s *Service) deliverBatch(ctx context.Context, role string, records []*kgo.Record) error {
+	op, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	batch := make([]delivery, len(records))
+	for i, r := range records {
+		child, span := consumerSpan(op, role, r)
+		defer span.End()
+		batch[i] = delivery{body: r.Value, parent: traceParent(child)}
+	}
+	err := s.apply(op, records[0].Topic, batch)
+	if err == nil {
+		activity.WithLabelValues(role, "handled").Add(float64(len(batch)))
+	}
+	return err
+}
+
+func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error {
+	ctx, span := consumerSpan(ctx, role, r)
 	defer span.End()
+	batch := []delivery{{body: r.Value, parent: traceParent(ctx)}}
 	var err error
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
@@ -209,7 +258,7 @@ func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error
 			}
 		}
 		op, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err = s.apply(op, r.Topic, r.Value)
+		err = s.apply(op, r.Topic, batch)
 		cancel()
 		if err == nil {
 			activity.WithLabelValues(role, "handled").Inc()

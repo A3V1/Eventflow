@@ -7,144 +7,156 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Each topic has one logical recipient. The inbox insert, business writes,
-// and next event commit together. Redeliveries use the same history ID.
-func (s *Service) apply(ctx context.Context, topic string, body []byte) error {
-	var e Event
-	if err := json.Unmarshal(body, &e); err != nil {
-		return err
-	}
-	if e.Version != 1 || !validID(e.ID) || routes[e.Kind] != topic || topic == deadTopic {
-		return errors.New("unrecognized event contract")
+type delivery struct {
+	body   []byte
+	parent string
+}
+
+// Validate the persisted envelope even on a duplicate. Each statement runs
+// in partition order, so repeated IDs in the same fetch are claimed once.
+const claimEvent = `
+WITH trusted AS (
+ SELECT id FROM events.history WHERE id=$1 AND topic=$2 AND envelope=$3::jsonb
+), claimed AS (
+ INSERT INTO events.processed(event_id) SELECT id FROM trusted
+ ON CONFLICT DO NOTHING RETURNING event_id
+)
+SELECT EXISTS(SELECT FROM trusted), EXISTS(SELECT FROM claimed)`
+
+// Each phase pipelines SQL over one connection. No business writes, inbox
+// receipts or outbox rows become visible until all three phases succeed.
+func (s *Service) apply(ctx context.Context, topic string, batch []delivery) error {
+	var claims, effects, outbox pgx.Batch
+	var keys []string
+	for _, d := range batch {
+		var e Event
+		if err := json.Unmarshal(d.body, &e); err != nil {
+			return err
+		}
+		if e.Version != 1 || !validID(e.ID) || routes[e.Kind] != topic || topic == deadTopic {
+			return errors.New("unrecognized event contract")
+		}
+		if e.Purchase != nil {
+			keys = append(keys, "order:"+e.Entity, "product:"+e.Purchase.SKU)
+		}
+		claims.Queue(claimEvent, e.ID, topic, d.body).QueryRow(func(row pgx.Row) error {
+			var trusted, fresh bool
+			if err := row.Scan(&trusted, &fresh); err != nil {
+				return err
+			}
+			if !trusted {
+				return errors.New("event does not match persisted history")
+			}
+			if !fresh {
+				return nil
+			}
+			effects.Queue("UPDATE events.failures SET resolved_at=now() WHERE event_id=$1 AND resolved_at IS NULL", e.ID)
+			return schedule(&effects, &outbox, topic, e, d.parent)
+		})
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var trusted bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events.history
-   WHERE id=$1 AND topic=$2 AND envelope=$3::jsonb)`, e.ID, topic, body).Scan(&trusted)
-		if err != nil {
-			return err
+		for _, phase := range []*pgx.Batch{&claims, &effects, &outbox} {
+			if phase.Len() > 0 {
+				if err := tx.SendBatch(ctx, phase).Close(); err != nil {
+					return err
+				}
+			}
 		}
-		if !trusted {
-			return errors.New("event does not match persisted history")
-		}
-		tag, err := tx.Exec(ctx, "INSERT INTO events.processed(event_id) VALUES($1) ON CONFLICT DO NOTHING", e.ID)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		switch topic {
-		case inventoryTopic:
-			err = inventory(ctx, tx, e)
-		case paymentTopic:
-			err = payment(ctx, tx, e)
-		case orderTopic:
-			err = transition(ctx, tx, e)
-		case notifyTopic:
-			_, err = tx.Exec(ctx, "INSERT INTO messaging.notifications(order_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING", e.Entity, e.Kind)
-		case rawTopic:
-			// The processed receipt makes a validated raw event queryable as complete.
-		default:
-			return fmt.Errorf("unexpected topic %q", topic)
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "UPDATE events.failures SET resolved_at=now() WHERE event_id=$1 AND resolved_at IS NULL", e.ID)
-		return err
+		return nil
 	})
-	if err == nil && e.Purchase != nil {
-		s.invalidate(ctx, "order:"+e.Entity, "product:"+e.Purchase.SKU)
+	if err == nil && len(keys) > 0 {
+		s.invalidate(ctx, keys...)
 	}
 	return err
 }
 
-func next(ctx context.Context, tx pgx.Tx, e Event, kind, reason string) error {
-	return emit(ctx, tx, Event{Kind: kind, Entity: e.Entity, Purchase: e.Purchase, Reason: reason})
-}
-
-func inventory(ctx context.Context, tx pgx.Tx, e Event) error {
-	if e.Kind == "order.created" {
-		tag, err := tx.Exec(ctx, "UPDATE inventory.products SET stock=stock-$2 WHERE sku=$1 AND stock >= $2", e.Purchase.SKU, e.Purchase.Quantity)
-		if err != nil {
-			return err
-		}
-		state, reason := "reserved", ""
-		if tag.RowsAffected() == 0 {
-			state, reason = "rejected", "out_of_stock"
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO inventory.reservations(order_id,sku,quantity,state)
-   VALUES($1,$2,$3,$4)`, e.Entity, e.Purchase.SKU, e.Purchase.Quantity, state)
-		if err != nil {
-			return err
-		}
-		return next(ctx, tx, e, "inventory."+state, reason)
+// Enqueue follow-ups in SQL result order, including when an earlier result
+// determines whether the next message is a reservation or a rejection.
+func schedule(b, out *pgx.Batch, topic string, e Event, parent string) error {
+	next := func(kind, reason string) error {
+		return enqueue(out, Event{Kind: kind, Entity: e.Entity, Purchase: e.Purchase, Reason: reason}, parent)
 	}
-	// Only a held reservation can restore stock. Use the original stored quantity.
-	var sku string
-	var qty int
-	err := tx.QueryRow(ctx, `UPDATE inventory.reservations SET state='released'
-  WHERE order_id=$1 AND state='reserved' RETURNING sku,quantity`, e.Entity).Scan(&sku, &qty)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, "UPDATE inventory.products SET stock=stock+$2 WHERE sku=$1", sku, qty); err != nil {
-		return err
-	}
-	return next(ctx, tx, e, "inventory.released", e.Reason)
-}
-
-func payment(ctx context.Context, tx pgx.Tx, e Event) error {
-	if e.Kind == "refund.requested" {
-		tag, err := tx.Exec(ctx, `UPDATE billing.payments SET state='refunded',updated_at=now()
-   WHERE order_id=$1 AND state='authorized'`, e.Entity)
-		if err != nil {
-			return err
+	changed := func(kind, reason string) func(pgconn.CommandTag) error {
+		return func(tag pgconn.CommandTag) error {
+			if tag.RowsAffected() != 1 {
+				return fmt.Errorf("invalid transition for %s", e.Kind)
+			}
+			return next(kind, reason)
 		}
-		if tag.RowsAffected() != 1 {
-			return errors.New("no authorized payment to refund")
-		}
-		return next(ctx, tx, e, "payment.refunded", e.Reason)
 	}
-	state, reason := "authorized", ""
-	switch e.Purchase.Simulation {
-	case "decline":
-		state, reason = "declined", "payment_declined"
-	case "timeout":
-		// A deterministic outage. Replaying this exact authorization after
-		// quarantine simulates the provider coming back online.
-		var recovered bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events.replays r
+	switch topic {
+	case inventoryTopic:
+		if e.Kind == "order.created" {
+			b.Queue(`WITH taken AS (
+  UPDATE inventory.products SET stock=stock-$2 WHERE sku=$1 AND stock >= $2 RETURNING sku
+)
+INSERT INTO inventory.reservations(order_id,sku,quantity,state)
+VALUES ($3,$1,$2,CASE WHEN EXISTS(SELECT FROM taken) THEN 'reserved' ELSE 'rejected' END)
+RETURNING state`, e.Purchase.SKU, e.Purchase.Quantity, e.Entity).QueryRow(func(row pgx.Row) error {
+				var state string
+				if err := row.Scan(&state); err != nil {
+					return err
+				}
+				if state == "rejected" {
+					return next("inventory.rejected", "out_of_stock")
+				}
+				return next("inventory.reserved", "")
+			})
+		} else {
+			// Only a held reservation can restore its original quantity.
+			b.Queue(`WITH released AS (
+  UPDATE inventory.reservations SET state='released'
+  WHERE order_id=$1 AND state='reserved' RETURNING sku,quantity
+)
+UPDATE inventory.products p SET stock=p.stock+r.quantity FROM released r WHERE p.sku=r.sku`, e.Entity).
+				Exec(changed("inventory.released", e.Reason))
+		}
+	case paymentTopic:
+		if e.Kind == "refund.requested" {
+			b.Queue(`UPDATE billing.payments SET state='refunded',updated_at=now()
+  WHERE order_id=$1 AND state='authorized'`, e.Entity).Exec(changed("payment.refunded", e.Reason))
+			break
+		}
+		state, reason := "authorized", ""
+		switch e.Purchase.Simulation {
+		case "decline":
+			state, reason = "declined", "payment_declined"
+		case "timeout":
+			// A timeout can succeed only after quarantine and an explicit replay.
+			b.Queue(`SELECT EXISTS(SELECT 1 FROM events.replays r
    JOIN events.failures f ON f.event_id=r.event_id
-   WHERE r.event_id=$1 AND r.requested_at>=f.failed_at)`, e.ID).Scan(&recovered)
-		if err != nil {
-			return err
+   WHERE r.event_id=$1 AND r.requested_at>=f.failed_at)`, e.ID).QueryRow(func(row pgx.Row) error {
+				var recovered bool
+				if err := row.Scan(&recovered); err != nil {
+					return err
+				}
+				if !recovered {
+					return errors.New("simulated provider timeout")
+				}
+				return nil
+			})
 		}
-		if !recovered {
-			return errors.New("simulated provider timeout")
+		b.Queue("INSERT INTO billing.payments(order_id,state) VALUES($1,$2)", e.Entity, state).
+			Exec(changed("payment."+state, reason))
+	case orderTopic:
+		from, to := "pending", "cancelled"
+		if e.Kind == "payment.authorized" {
+			to = "confirmed"
 		}
+		if e.Reason == "customer_cancelled" {
+			from = "refunding"
+		}
+		b.Queue("UPDATE sales.checkouts SET status=$2,reason=$3 WHERE id=$1 AND status=$4", e.Entity, to, e.Reason, from).
+			Exec(changed("order."+to, e.Reason))
+	case notifyTopic:
+		b.Queue("INSERT INTO messaging.notifications(order_id,kind) VALUES($1,$2) ON CONFLICT DO NOTHING", e.Entity, e.Kind)
+	case rawTopic:
+		// The inbox receipt completes raw event ingestion.
+	default:
+		return fmt.Errorf("unexpected topic %q", topic)
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO billing.payments(order_id,state) VALUES($1,$2)", e.Entity, state)
-	if err != nil {
-		return err
-	}
-	return next(ctx, tx, e, "payment."+state, reason)
-}
-
-func transition(ctx context.Context, tx pgx.Tx, e Event) error {
-	from, to := "pending", "cancelled"
-	if e.Kind == "payment.authorized" {
-		to = "confirmed"
-	}
-	if e.Reason == "customer_cancelled" {
-		from = "refunding"
-	}
-	tag, err := tx.Exec(ctx, `UPDATE sales.checkouts SET status=$2,reason=$3 WHERE id=$1 AND status=$4`, e.Entity, to, e.Reason, from)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return errors.New("invalid order transition")
-	}
-	return next(ctx, tx, e, "order."+to, e.Reason)
+	return nil
 }

@@ -167,6 +167,22 @@ The receipt gains a `processed_at` timestamp after Kafka delivery. The batch is 
 - Redis uses a Lua token bucket with a default `RATE_LIMIT` of 200 requests per second. A Redis outage falls back to per-process limiting and database reads. Cached product and order views expire after two seconds. Use `Cache-Control: no-cache` for a fresh database view.
 - This MVP runs one PostgreSQL instance, one Kafka broker and one shared API namespace. Payments and notifications are simulated. It has no multi-region failover, tenant isolation or real payment integrations. No production throughput target has been established.
 
+## Flash-sale benchmarks
+
+The [inventory comparison](docs/benchmarks.md#inventory-comparison) tested 60,000 orders in six local bursts. With eight products, splitting inventory requests across four partitions averaged 1,655 decisions/s, versus 1,553 on a single partition. Each trial used 32 clients and a single inventory worker.
+
+To run just the comparison, use `.\run.cmd -Compare` in the prepared Windows workspace or `pwsh -NoProfile -File ./scripts/benchmark.ps1 -Compare` with the Compose prerequisites below. Both create an isolated stack without introducing outages. Stop the ordinary dashboard stack first.
+
+The [benchmark report](docs/benchmarks.md) covers 100, 1,000 and 10,000 buyers, plus separate payment-worker and Kafka crashes. It tracks HTTP acceptance, time to a final order decision, payment accuracy and inventory conservation.
+
+With Docker Compose v2, PowerShell 7, Go 1.26+ and k6 on your PATH, free ports 8080 and 55440 and run the following from the repository root.
+
+```powershell
+pwsh -NoProfile -File ./scripts/benchmark.ps1
+```
+
+This creates an isolated Compose project, kills and restarts only its own payment worker and broker, and removes the project and its volumes on exit. Reports stay in `results/<run-id>/`. The original Windows workspace also supports `.\run.cmd -Benchmark` with its portable dependencies and k6.
+
 ## Development and verification
 
 Use Go 1.26+ and a disposable PostgreSQL instance whose test user can create a temporary database. Without `TEST_DATABASE_URL`, database-backed tests skip. The Go integration suite uses real PostgreSQL, a Kafka protocol test broker and a Redis test server. The smoke script exercises whichever stack is running.

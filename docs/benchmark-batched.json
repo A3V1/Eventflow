@@ -1,0 +1,418 @@
+[
+  {
+    "name": "warmup",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-5b5a4149f8114bd99451acca8e77e4fb",
+      "skus": [
+        "bench-5b5a4149f8114bd99451acca8e77e4fb"
+      ],
+      "buyers": 20,
+      "vus": 20,
+      "requests": 20,
+      "requestsPerSecond": 146.07133832020884,
+      "failedRequests": 0,
+      "accepted": 20,
+      "httpMs": {
+        "max": 132.2127,
+        "p(50)": 23.3279,
+        "p(95)": 121.94852,
+        "p(99)": 130.159864
+      }
+    },
+    "audit": {
+      "Orders": 20,
+      "Confirmed": 10,
+      "SoldOut": 10,
+      "Payments": 10,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 26.164311878597594,
+      "TerminalMs": [
+        716.5675,
+        756.77985,
+        762.8575699999999
+      ],
+      "ConfirmationMs": [
+        752.471,
+        760.7783499999999,
+        763.6572699999999
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          535.4165,
+          568.4093,
+          574.6458600000001
+        ],
+        "notifications.events": [
+          76.754,
+          171.549,
+          171.549
+        ],
+        "orders.events": [
+          100.353,
+          120.232,
+          120.232
+        ],
+        "payments.commands": [
+          127.77349999999998,
+          139.428,
+          139.428
+        ]
+      }
+    },
+    "outage": null
+  },
+  {
+    "name": "sale-100",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-44d310647da341349042e779c3d7399b",
+      "skus": [
+        "bench-44d310647da341349042e779c3d7399b"
+      ],
+      "buyers": 100,
+      "vus": 32,
+      "requests": 100,
+      "requestsPerSecond": 1944.0124416796268,
+      "failedRequests": 0,
+      "accepted": 100,
+      "httpMs": {
+        "p(50)": 11.136700000000001,
+        "p(95)": 21.323105,
+        "p(99)": 21.88394600000001,
+        "max": 23.6111
+      }
+    },
+    "audit": {
+      "Orders": 100,
+      "Confirmed": 50,
+      "SoldOut": 50,
+      "Payments": 50,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 516.2702571542151,
+      "TerminalMs": [
+        139.298,
+        189.469,
+        193.00967
+      ],
+      "ConfirmationMs": [
+        180.97899999999998,
+        191.31695,
+        193.14317
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          48.903,
+          58.97715,
+          59.46302
+        ],
+        "notifications.events": [
+          38.810500000000005,
+          69.687,
+          70.905
+        ],
+        "orders.events": [
+          57.127,
+          65.877,
+          65.877
+        ],
+        "payments.commands": [
+          66.446,
+          83.944,
+          83.944
+        ]
+      }
+    },
+    "outage": null
+  },
+  {
+    "name": "sale-1000",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-bb5f50695bee4aa6a917a85d315b66b6",
+      "skus": [
+        "bench-bb5f50695bee4aa6a917a85d315b66b6"
+      ],
+      "buyers": 1000,
+      "vus": 32,
+      "requests": 1000,
+      "requestsPerSecond": 2116.209082303815,
+      "failedRequests": 0,
+      "accepted": 1000,
+      "httpMs": {
+        "p(95)": 24.772605,
+        "p(99)": 26.600463,
+        "max": 27.6806,
+        "p(50)": 14.0852
+      }
+    },
+    "audit": {
+      "Orders": 1000,
+      "Confirmed": 500,
+      "SoldOut": 500,
+      "Payments": 500,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 1568.1748326757454,
+      "TerminalMs": [
+        201.3765,
+        250.3379,
+        261.42965
+      ],
+      "ConfirmationMs": [
+        188.784,
+        218.8210499999999,
+        228.07
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          148.80849999999998,
+          191.3244,
+          195.20837
+        ],
+        "notifications.events": [
+          21.942,
+          62.633,
+          63.718
+        ],
+        "orders.events": [
+          27.275,
+          67.657,
+          70.923
+        ],
+        "payments.commands": [
+          29.814,
+          41.737,
+          42.541
+        ]
+      }
+    },
+    "outage": null
+  },
+  {
+    "name": "sale-10000",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-b25970285c464d378aecb9a557efd61f",
+      "skus": [
+        "bench-b25970285c464d378aecb9a557efd61f"
+      ],
+      "buyers": 10000,
+      "vus": 32,
+      "requests": 10000,
+      "requestsPerSecond": 2397.094414741249,
+      "failedRequests": 0,
+      "accepted": 10000,
+      "httpMs": {
+        "p(50)": 11.310300000000002,
+        "p(95)": 22.410124999999972,
+        "p(99)": 59.542826000000005,
+        "max": 87.2117
+      }
+    },
+    "audit": {
+      "Orders": 10000,
+      "Confirmed": 5000,
+      "SoldOut": 5000,
+      "Payments": 5000,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 1446.6407988003298,
+      "TerminalMs": [
+        2301.7635,
+        2725.0957,
+        2761.8373
+      ],
+      "ConfirmationMs": [
+        1003.7015,
+        2142.77115,
+        2331.9880700000003
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          2202.398,
+          2670.5976499999997,
+          2706.4822
+        ],
+        "notifications.events": [
+          18.343,
+          60.972,
+          68.477
+        ],
+        "orders.events": [
+          33.941,
+          79.184,
+          117.588
+        ],
+        "payments.commands": [
+          32.312,
+          58.69145000000004,
+          87.301
+        ]
+      }
+    },
+    "outage": null
+  },
+  {
+    "name": "crash-payment",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-2ffb87564df84778b51ddca725375d40",
+      "skus": [
+        "bench-2ffb87564df84778b51ddca725375d40"
+      ],
+      "buyers": 1000,
+      "vus": 8,
+      "requests": 1000,
+      "requestsPerSecond": 95.43195753438215,
+      "failedRequests": 0,
+      "accepted": 1000,
+      "httpMs": {
+        "p(50)": 2.8272500000000003,
+        "p(95)": 5.694864999999999,
+        "p(99)": 8.288526,
+        "max": 15.4289
+      }
+    },
+    "audit": {
+      "Orders": 1000,
+      "Confirmed": 500,
+      "SoldOut": 500,
+      "Payments": 500,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 79.5263347878965,
+      "TerminalMs": [
+        107.884,
+        11742.4894,
+        12151.5148
+      ],
+      "ConfirmationMs": [
+        9717.346000000001,
+        12065.242999999999,
+        12178.240099999999
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          27.5595,
+          49.59305,
+          54.356120000000004
+        ],
+        "notifications.events": [
+          54.3305,
+          65.177,
+          87.343
+        ],
+        "orders.events": [
+          58.795,
+          107.185,
+          108.75889999999998
+        ],
+        "payments.commands": [
+          9634.631,
+          11962.12,
+          12080.8796
+        ]
+      }
+    },
+    "outage": {
+      "role": "payment",
+      "ordersBeforeCrash": 16,
+      "confirmedBeforeCrash": 16,
+      "admittedDuringPause": 384,
+      "queuedBeforeRestart": 5,
+      "confirmedBeforeRestart": 16
+    }
+  },
+  {
+    "name": "crash-kafka",
+    "layout": "single",
+    "k6": {
+      "sku": "bench-dc4d512000074fb0aae5d28c67d32d15",
+      "skus": [
+        "bench-dc4d512000074fb0aae5d28c67d32d15"
+      ],
+      "buyers": 1000,
+      "vus": 8,
+      "requests": 1000,
+      "requestsPerSecond": 95.55226471432496,
+      "failedRequests": 0,
+      "accepted": 1000,
+      "httpMs": {
+        "p(50)": 2.8644,
+        "p(95)": 4.931005,
+        "p(99)": 7.265896999999999,
+        "max": 8.3672
+      }
+    },
+    "audit": {
+      "Orders": 1000,
+      "Confirmed": 500,
+      "SoldOut": 500,
+      "Payments": 500,
+      "Stock": 0,
+      "Invalid": 0,
+      "Unprocessed": 0,
+      "Failures": 0,
+      "Queued": 0,
+      "TerminalPerSecond": 29.61482221852037,
+      "TerminalMs": [
+        28058.314,
+        32343.27535,
+        32737.461059999998
+      ],
+      "ConfirmationMs": [
+        30547.035,
+        32569.6668,
+        32819.35765
+      ],
+      "TopicMs": {
+        "inventory.commands": [
+          27850.563000000002,
+          32245.59025,
+          32626.75513
+        ],
+        "notifications.events": [
+          56.023,
+          113.586,
+          1637.076
+        ],
+        "orders.events": [
+          96.3825,
+          149.3645499999999,
+          169.056
+        ],
+        "payments.commands": [
+          70.872,
+          111.765,
+          31346.542
+        ]
+      }
+    },
+    "outage": {
+      "role": "kafka",
+      "ordersBeforeCrash": 32,
+      "confirmedBeforeCrash": 16,
+      "admittedDuringPause": 384,
+      "queuedBeforeRestart": 397,
+      "confirmedBeforeRestart": 23
+    }
+  }
+]
