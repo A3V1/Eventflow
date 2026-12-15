@@ -1,0 +1,37 @@
+# Helm waits for this Job before creating or updating the Deployments.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eventflow-bootstrap
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      initContainers:
+        - name: migrate
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args: [migrate]
+          env:
+            {{- include "eventflow.database" . | nindent 12 }}
+          securityContext:
+            {{- include "eventflow.security" . | nindent 12 }}
+          resources: &bootstrapResources
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+      containers:
+        - name: topics
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args: [topics]
+          env:
+            - {name: KAFKA_BROKERS, value: "kafka:9092"}
+          securityContext:
+            {{- include "eventflow.security" . | nindent 12 }}
+          resources: *bootstrapResources

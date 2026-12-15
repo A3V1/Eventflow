@@ -29,6 +29,13 @@ jobs:
       - name: Exercise the distributed workflow
         shell: pwsh
         run: ./scripts/smoke.ps1
+      - name: Validate Prometheus configuration and simulate alerts
+        run: |
+          docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+          docker compose exec -T -w /etc/prometheus prometheus promtool test rules alerts.test.yml
+      - name: Check Grafana queries, metrics and distributed tracing
+        shell: pwsh
+        run: ./scripts/check-monitoring.ps1
       - if: failure()
         run: docker compose logs --tail 100
       - if: always()

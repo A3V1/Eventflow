@@ -274,7 +274,9 @@ func TestDistributedFlashSale(t *testing.T) {
 	}
 	complete := false
 	for _, names := range traces {
-		if names["HTTP POST /orders"] && names["inventory consume"] && names["payment consume"] && names["order consume"] && names["notification consume"] {
+		if names["HTTP POST /orders"] && names["publish inventory.commands"] && names["inventory consume"] &&
+			names["publish payments.commands"] && names["payment consume"] && names["publish orders.events"] &&
+			names["order consume"] && names["publish notifications.events"] && names["notification consume"] {
 			complete = true
 		}
 	}

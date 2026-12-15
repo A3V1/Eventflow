@@ -17,6 +17,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
@@ -116,14 +117,28 @@ func (s *Service) publishBatch(ctx context.Context, client *kgo.Client) (int, er
 				return err
 			}
 			r.Key = []byte(key)
-			r.Headers = []kgo.RecordHeader{{Key: "traceparent", Value: []byte(parent)}}
+			// A batch can contain unrelated orders. Keep each record on its own trace.
+			source := propagationFormat.Extract(ctx, propagation.MapCarrier{"traceparent": parent})
+			child, span := otel.Tracer("eventflow").Start(source, "publish "+r.Topic,
+				trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attribute.String("messaging.destination.name", r.Topic)))
+			defer span.End()
+			r.Context = child
+			r.Headers = []kgo.RecordHeader{{Key: "traceparent", Value: []byte(traceParent(child))}}
 			records = append(records, r)
 			ids = append(ids, id)
 		}
 		if err = rows.Err(); err != nil || len(ids) == 0 {
 			return err
 		}
-		if err = client.ProduceSync(ctx, records...).FirstErr(); err != nil {
+		results := client.ProduceSync(ctx, records...)
+		for _, result := range results {
+			if result.Err != nil {
+				span := trace.SpanFromContext(result.Record.Context)
+				span.RecordError(result.Err)
+				span.SetStatus(codes.Error, "Kafka publish failed")
+			}
+		}
+		if err = results.FirstErr(); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM events.outbox WHERE seq=ANY($1)", ids)
@@ -132,13 +147,15 @@ func (s *Service) publishBatch(ctx context.Context, client *kgo.Client) (int, er
 	return len(records), err
 }
 
+func consumerGroup(role string) string { return "eventflow-v1-" + role }
+
 func (s *Service) Consume(ctx context.Context, role string) error {
 	topic, ok := Consumers[role]
 	if !ok {
 		return fmt.Errorf("unknown worker %q", role)
 	}
 	for ctx.Err() == nil {
-		client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.ConsumerGroup("eventflow-v1-"+role),
+		client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.ConsumerGroup(consumerGroup(role)),
 			kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
 			kgo.SessionTimeout(12*time.Second), kgo.HeartbeatInterval(3*time.Second))
 		if err != nil {
@@ -276,6 +293,7 @@ func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error
 		return fmt.Errorf("cannot persist failed delivery: %w", err)
 	}
 	activity.WithLabelValues(role, "dead_letter").Inc()
+	span.SetStatus(codes.Error, "delivery quarantined")
 	return nil
 }
 

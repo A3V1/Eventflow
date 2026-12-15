@@ -114,6 +114,8 @@ services:
     ports: ["127.0.0.1:9090:9090"]
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/alerts.test.yml:/etc/prometheus/alerts.test.yml:ro
   grafana:
     image: grafana/grafana:11.6.0
     ports: ["127.0.0.1:3000:3000"]

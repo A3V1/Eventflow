@@ -1,0 +1,19 @@
+image: eventflow:local
+rateLimit: 200
+traceURL: ""
+
+gateway:
+  minimum: 2
+  maximum: 4
+  cpuPercent: 65
+
+# Each topic has four partitions. Every consumer group has its own scaler.
+workers:
+  lagPerReplica: 100
+  maximum: 4
+  topics:
+    inventory: inventory.commands
+    payment: payments.commands
+    order: orders.events
+    notification: notifications.events
+    ingestion: events.raw

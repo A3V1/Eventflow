@@ -1,0 +1,55 @@
+name: Local Kubernetes
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/flow/broker.go'
+      - 'internal/flow/events.go'
+      - 'deployments/kubernetes/**'
+      - 'scripts/kubernetes.ps1'
+      - 'scripts/check-scaling.ps1'
+      - '.github/workflows/kubernetes.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'internal/flow/broker.go'
+      - 'internal/flow/events.go'
+      - 'deployments/kubernetes/**'
+      - 'scripts/kubernetes.ps1'
+      - 'scripts/check-scaling.ps1'
+      - '.github/workflows/kubernetes.yml'
+permissions:
+  contents: read
+jobs:
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Check chart and install k3d
+        run: |
+          helm lint deployments/kubernetes/eventflow
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o k3d https://github.com/k3d-io/k3d/releases/download/v5.8.3/k3d-linux-amd64
+          echo "dbaa79a76ace7f4ca230a1ff41dc7d8a5036a8ad0309e9c54f9bf3836dbe853e  k3d" | sha256sum -c -
+          chmod +x k3d
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Deploy to an isolated cluster
+        shell: pwsh
+        run: ./scripts/kubernetes.ps1
+      - name: Exercise orders and event ingestion
+        shell: pwsh
+        run: ./scripts/kubernetes.ps1 -Action Test
+      - name: Verify automatic scale-up and recovery
+        shell: pwsh
+        run: ./scripts/kubernetes.ps1 -Action CheckScaling
+      - if: failure()
+        run: |
+          export KUBECONFIG="$PWD/.kube/eventflow-local.yaml"
+          kubectl get pods,hpa -A
+          kubectl get events -A --sort-by=.metadata.creationTimestamp | tail -60
+      - if: always()
+        run: k3d cluster delete eventflow-local

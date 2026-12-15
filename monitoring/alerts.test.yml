@@ -1,0 +1,53 @@
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+tests:
+  - name: sustained failures fire and clear after recovery
+    interval: 5s
+    input_series:
+      - series: 'up{job="eventflow",service="payment"}'
+        values: '0x13 1x5'
+      - series: 'eventflow_monitor_up{source="kafka"}'
+        values: '0x13 1x5'
+      - series: eventflow_oldest_delivery_seconds
+        values: '31+5x13 0x5'
+      - series: eventflow_open_failures
+        values: '1x13 0x5'
+      - series: 'eventflow_consumer_lag{group="g",topic="t",partition="0"}'
+        values: '60x13 0x5'
+      - series: 'eventflow_consumer_lag{group="g",topic="t",partition="1"}'
+        values: '41x13 0x5'
+      - series: 'eventflow_http_seconds_count{status="503"}'
+        values: '0+3x13 39x30'
+      - series: 'eventflow_http_seconds_count{status="202"}'
+        values: '0+22x43'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 25s
+        exp_samples: []
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 3}]
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 65s
+        exp_samples: [{labels: '{}', value: 6}]
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 3m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: EventFlowConsumerBehind
+        exp_alerts:
+          - exp_labels: {group: g, topic: t, severity: warning}
+            exp_annotations:
+              summary: 'g is behind on t. Check the worker and its busiest partition.'
+  - name: small samples and lag at the threshold stay quiet
+    interval: 5s
+    input_series:
+      - series: 'eventflow_http_seconds_count{status="500"}'
+        values: '0 1x25'
+      - series: 'eventflow_consumer_lag{group="g",topic="t",partition="0"}'
+        values: '100x26'
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 90s
+        exp_samples: []

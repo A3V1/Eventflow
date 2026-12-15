@@ -11,6 +11,7 @@
     {
       "id": 1,
       "title": "Gateway requests per second",
+      "description": "Includes dashboard polling. A 202 means the order was accepted for processing.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -26,7 +27,7 @@
         {
           "refId": "A",
           "expr": "sum by (status) (rate(eventflow_http_seconds_count[1m]))",
-          "legendFormat": "{{status}}"
+          "legendFormat": "HTTP {{status}}"
         }
       ],
       "fieldConfig": {
@@ -39,7 +40,8 @@
     },
     {
       "id": 2,
-      "title": "Gateway p95 latency",
+      "title": "Order submission latency",
+      "description": "Estimated time to receive the HTTP response. The order can still be pending. Empty when there are no submissions in the last minute.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -54,8 +56,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95,sum by (le) (rate(eventflow_http_seconds_bucket[1m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(eventflow_http_seconds_bucket{route=\"POST /orders\"}[1m])))",
           "legendFormat": "p95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(eventflow_http_seconds_bucket{route=\"POST /orders\"}[1m])))",
+          "legendFormat": "p99"
         }
       ],
       "fieldConfig": {
@@ -67,12 +74,198 @@
       }
     },
     {
-      "id": 3,
-      "title": "Worker activity per second",
+      "id": 7,
+      "title": "Gateway error rate",
+      "description": "Share of API responses with a server error over two minutes. No value when idle.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
         "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(eventflow_http_seconds_count{status=~\"5..\"}[2m])) or vector(0)) / sum(rate(eventflow_http_seconds_count[2m]))",
+          "legendFormat": "HTTP 5xx"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Service and monitor health",
+      "description": "1 means reachable. A collection failure hides the affected queue measurements until the next successful reading.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"eventflow\"}",
+          "legendFormat": "{{service}}"
+        },
+        {
+          "refId": "B",
+          "expr": "eventflow_monitor_up",
+          "legendFormat": "Monitor · {{source}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Pending outbox deliveries",
+      "description": "Rows in PostgreSQL waiting for the publisher to finish sending them to Kafka.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "eventflow_pending_deliveries",
+          "legendFormat": "outbox"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "Oldest pending delivery",
+      "description": "Zero when the outbox is empty. Check publisher logs if the age keeps climbing.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "eventflow_oldest_delivery_seconds",
+          "legendFormat": "age"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Kafka lag by consumer group",
+      "description": "Offsets between the last committed position and the end of each topic, added across partitions. Includes in-flight work.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (group) (eventflow_consumer_lag)",
+          "legendFormat": "{{group}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Kafka lag by partition",
+      "description": "Look for a single busy partition. All inventory requests for the same SKU share one partition.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "eventflow_consumer_lag",
+          "legendFormat": "{{topic}} · {{partition}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Worker activity per second",
+      "description": "Processing attempts and publication rates. A single order involves several workers.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -96,12 +289,13 @@
       }
     },
     {
-      "id": 4,
-      "title": "Pending outbox deliveries",
+      "id": 12,
+      "title": "Unresolved deliveries",
+      "description": "Current number of unresolved failures in PostgreSQL. Check Dead letters for recovery options.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 32,
         "w": 12,
         "h": 8
       },
@@ -112,8 +306,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(eventflow_pending_deliveries)",
-          "legendFormat": "outbox"
+          "expr": "eventflow_open_failures",
+          "legendFormat": "open failures"
         }
       ],
       "fieldConfig": {
@@ -126,11 +320,12 @@
     },
     {
       "id": 5,
-      "title": "Retries and dead letters",
+      "title": "Retries and dead letters since startup",
+      "description": "Cumulative counts reset on worker restart. A successful replay leaves these totals unchanged.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -155,11 +350,12 @@
     },
     {
       "id": 6,
-      "title": "Cache reads and limiter fallback",
+      "title": "Cache and limiter activity since startup",
+      "description": "Cumulative cache reads and limiter fallbacks. Resets on gateway restart.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -177,6 +373,66 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "CPU used by service",
+      "description": "CPU seconds per second. A value of 1 means one fully occupied CPU core.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (rate(process_cpu_seconds_total{job=\"eventflow\"}[1m]))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "Resident memory by service",
+      "description": "Resident memory of each Go process. Excludes databases, Kafka and monitoring tools.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes{job=\"eventflow\"}",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
           "min": 0
         },
         "overrides": []

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: eventflow
+description: EventFlow gateway, outbox publisher and Kafka consumers for the local cluster
+type: application
+version: 0.1.0

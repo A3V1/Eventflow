@@ -1,0 +1,68 @@
+{{- $roles := concat (list "gateway" "publisher") (keys .Values.workers.topics | sortAlpha) }}
+{{- range $role := $roles }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $role }}
+  labels: {app: eventflow, role: {{ $role }}}
+spec:
+  # Leave replicas to the HPA on upgrades. Only the publisher is fixed.
+  {{- if eq $role "publisher" }}
+  replicas: 1
+  {{- end }}
+  revisionHistoryLimit: 2
+  minReadySeconds: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: eventflow, role: {{ $role }}}
+  template:
+    metadata:
+      labels: {app: eventflow, role: {{ $role }}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: {{ $role }}
+          image: {{ $.Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args: [{{ $role }}]
+          securityContext:
+            {{- include "eventflow.security" $ | nindent 12 }}
+          env:
+            {{- include "eventflow.database" $ | nindent 12 }}
+            - {name: KAFKA_BROKERS, value: "kafka:9092"}
+            - {name: REDIS_ADDR, value: "redis:6379"}
+            - {name: ADDR, value: ":8080"}
+            - {name: TRACE_URL, value: {{ $.Values.traceURL | quote }}}
+            {{- if eq $role "gateway" }}
+            - {name: RATE_LIMIT, value: {{ $.Values.rateLimit | quote }}}
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef: {name: gateway-keys, key: api}
+            - name: ADMIN_KEY
+              valueFrom:
+                secretKeyRef: {name: gateway-keys, key: admin}
+            {{- end }}
+          resources:
+            requests: {cpu: 100m, memory: 48Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+{{- end }}

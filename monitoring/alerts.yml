@@ -1,0 +1,43 @@
+# Test these rules with promtool and alerts.test.yml.
+groups:
+  - name: eventflow
+    rules:
+      - alert: EventFlowServiceDown
+        expr: up{job="eventflow"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: 'Prometheus cannot reach {{ $labels.service }}. Check its container and logs.'
+      - alert: EventFlowMonitorFailed
+        expr: eventflow_monitor_up == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: 'Publisher cannot measure {{ $labels.source }}. Check publisher logs before interpreting queue sizes.'
+      - alert: EventFlowOutboxStalled
+        expr: eventflow_oldest_delivery_seconds > 30
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: 'A delivery has waited over 30 seconds. Check publisher and Kafka logs.'
+      - alert: EventFlowConsumerBehind
+        expr: sum by (group, topic) (eventflow_consumer_lag) > 100
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $labels.group }} is behind on {{ $labels.topic }}. Check the worker and its busiest partition.'
+      - alert: EventFlowOpenFailures
+        expr: eventflow_open_failures > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Unresolved deliveries remain. Inspect Dead letters in EventFlow before replaying.'
+      - alert: EventFlowGatewayErrors
+        expr: |
+          sum(increase(eventflow_http_seconds_count{status=~"5.."}[2m]))
+          / sum(increase(eventflow_http_seconds_count[2m])) > 0.05
+          and sum(increase(eventflow_http_seconds_count[2m])) >= 20
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Over 5% of gateway requests returned 5xx. Check gateway logs and readiness.'
