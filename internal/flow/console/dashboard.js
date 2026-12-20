@@ -72,6 +72,7 @@ let page = 'overview',
 let detailID = '',
   polling = false,
   dirty = false,
+  pendingSnapshot,
   toastTimer,
   version = 0;
 const modal = $('modal');
@@ -128,8 +129,19 @@ async function post(path, body, requestKey) {
   }
 }
 function statusLink(online, text) {
-  $('connection').classList.toggle('online', online);
-  $('connection').textContent = text;
+  const indicator = $('connection');
+  indicator.classList.toggle('online', online && live);
+  indicator.classList.toggle('polling', online && !live);
+  indicator.title = online
+    ? live ? 'WebSocket connected' : 'Checking every 1.5 seconds while reconnecting'
+    : '';
+  if (indicator.textContent !== text) indicator.textContent = text;
+  streamStatus();
+}
+function streamStatus() {
+  const state = $('streamStatus');
+  state.className = paused ? 'indicator' : $('connection').className;
+  state.textContent = paused ? 'Paused' : $('connection').textContent;
 }
 function setStats(data) {
   for (const field of ['stock', 'total', 'processed', 'failures']) $(field).textContent = count(data[field]);
@@ -359,9 +371,12 @@ async function getFailed() {
     return [];
   }
 }
-async function sync() {
+// The socket carries the overview and first order page. Filters, older orders,
+// sales and privileged failure details still use the authenticated HTTP API.
+async function sync(snapshot) {
   if (polling) {
     dirty = true;
+    pendingSnapshot = snapshot;
     return;
   }
   polling = true;
@@ -372,16 +387,18 @@ async function sync() {
         ? { search: $('search').value.trim().replace(/^#/, ''), status: $('filter').value, offset }
         : {},
     );
+    const filtered = page === 'orders' && (offset || query.get('search') || query.get('status'));
     const [data, orders] = await Promise.all([
-      api('/dashboard'),
-      page === 'failures' ? [] : api('/orders?' + query),
+      snapshot?.dashboard ?? api('/dashboard'),
+      page === 'failures' ? [] : snapshot && !filtered ? snapshot.orders : api('/orders?' + query),
     ]);
     if (current !== version) return;
     const id = detailID || (page === 'overview' ? orders[0]?.id : null);
+    const included = id && id === snapshot?.latest?.id;
     const [order, events, errors] = await Promise.all([
-      id ? api('/orders/' + id) : null,
-      id ? api('/orders/' + id + '/events') : [],
-      page === 'failures' || data.failures ? getFailed() : [],
+      included ? snapshot.latest : id ? api('/orders/' + id) : null,
+      included ? snapshot.history : id ? api('/orders/' + id + '/events') : [],
+      page === 'failures' || (data.failures && (detailID || orders[0]?.failed)) ? getFailed() : [],
     ]);
     if (current !== version) return;
     summary = data;
@@ -404,8 +421,9 @@ async function sync() {
     await refreshBatch();
     $('problem').hidden = true;
     $('sync').textContent = 'Updated ' + clock(Date.now());
-    statusLink(true, 'Connected');
+    statusLink(true, live ? 'Live' : 'Polling');
   } catch (e) {
+    if (current !== version) return;
     statusLink(false, e.status === 401 ? 'Locked' : 'Disconnected');
     $('problem').hidden = false;
     $('problem').textContent = e.status
@@ -416,7 +434,9 @@ async function sync() {
     polling = false;
     if (dirty) {
       dirty = false;
-      sync();
+      const next = pendingSnapshot;
+      pendingSnapshot = undefined;
+      sync(next);
     }
   }
 }
@@ -467,6 +487,8 @@ function settings() {
     try {
       await api('/dashboard');
       if (admin) await api('/admin/failures');
+      disconnect();
+      connect();
       modal.close();
       toast('Connected to EventFlow');
     } catch (err) {
@@ -751,16 +773,14 @@ $('timeout').onclick = () => newOrder('timeout');
 $('flash').onclick = $('batch').onclick = flash;
 $('play').onclick = play;
 $('traceOrder').onclick = () => inspect(latest.id);
-$('refresh').onclick = sync;
+$('refresh').onclick = () => sync();
 $('pause').onclick = () => {
   paused = !paused;
   const name = paused ? 'Resume event stream' : 'Pause event stream';
   $('pause').title = name;
   $('pause').setAttribute('aria-label', name);
   $('pause').innerHTML = icon(paused ? 'play' : 'pause');
-  const state = document.querySelector('#eventPanel .indicator');
-  state.textContent = paused ? 'Paused' : 'Live';
-  state.classList.toggle('online', !paused);
+  streamStatus();
   stream();
 };
 $('filter').onchange = filterOrders;
@@ -786,11 +806,65 @@ try {
   )
     batch = { id: stored.id, n: stored.n, orders: [], errors: 0, busy: '' };
 } catch {}
+let socket,
+  deadline,
+  live = false,
+  retryAt = 0,
+  backoff = 1500;
+function disconnect() {
+  const old = socket;
+  socket = undefined;
+  live = false;
+  retryAt = 0;
+  backoff = 1500;
+  pendingSnapshot = undefined;
+  old?.close();
+}
+function connect() {
+  if (document.hidden || socket || Date.now() < retryAt || !window.WebSocket) return;
+  const url = new URL('/ws/orders', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  let ws;
+  try {
+    ws = new WebSocket(url);
+  } catch {
+    // Browser policy can prevent the upgrade before a socket even exists.
+    retryAt = Date.now() + 30000;
+    return;
+  }
+  socket = ws;
+  deadline = Date.now() + 8000;
+  ws.onopen = () => {
+    if (socket === ws) ws.send(key);
+  };
+  ws.onmessage = (event) => {
+    if (socket !== ws) return;
+    live = true;
+    backoff = 1500;
+    // Even without changes the gateway reconciles every 15 seconds.
+    deadline = Date.now() + 22000;
+    sync(JSON.parse(event.data));
+  };
+  ws.onclose = () => {
+    if (socket !== ws) return;
+    socket = undefined;
+    live = false;
+    retryAt = Date.now() + backoff;
+    backoff = Math.min(backoff * 2, 30000);
+    if (!document.hidden) sync();
+  };
+}
 window.addEventListener('hashchange', navigate);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) sync();
+  if (document.hidden) return disconnect();
+  sync();
+  connect();
 });
 navigate();
+connect();
 setInterval(() => {
-  if (!document.hidden) sync();
+  if (document.hidden) return;
+  if (socket && Date.now() > deadline) disconnect();
+  if (!live) sync();
+  connect();
 }, 1500);

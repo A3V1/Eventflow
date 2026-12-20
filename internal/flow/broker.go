@@ -67,8 +67,20 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// Workers and the relay should notice a restarted local broker promptly.
+// Stagger retries so every role doesn't reconnect at the same instant.
+func brokerBackoff(failures int) time.Duration {
+	ceiling := 250 * time.Millisecond << min(2, max(0, failures-1))
+	return ceiling - rand.N(ceiling/4)
+}
+
+func (s *Service) brokerClient(opts ...kgo.Opt) (*kgo.Client, error) {
+	return kgo.NewClient(append(opts, kgo.SeedBrokers(s.Brokers...),
+		kgo.DialTimeout(time.Second), kgo.RetryBackoffFn(brokerBackoff))...)
+}
+
 func (s *Service) Publish(ctx context.Context) error {
-	client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.RequiredAcks(kgo.AllISRAcks()), kgo.RecordDeliveryTimeout(12*time.Second))
+	client, err := s.brokerClient(kgo.RequiredAcks(kgo.AllISRAcks()), kgo.RecordDeliveryTimeout(12*time.Second))
 	if err != nil {
 		return err
 	}
@@ -85,6 +97,7 @@ func (s *Service) Publish(ctx context.Context) error {
 		} else if n == 0 {
 			wait(ctx, 50*time.Millisecond)
 		} else {
+			s.changed.Store(true)
 			activity.WithLabelValues("publisher", "sent").Add(float64(n))
 		}
 	}
@@ -155,7 +168,7 @@ func (s *Service) Consume(ctx context.Context, role string) error {
 		return fmt.Errorf("unknown worker %q", role)
 	}
 	for ctx.Err() == nil {
-		client, err := kgo.NewClient(kgo.SeedBrokers(s.Brokers...), kgo.ConsumerGroup(consumerGroup(role)),
+		client, err := s.brokerClient(kgo.ConsumerGroup(consumerGroup(role)),
 			kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
 			kgo.SessionTimeout(12*time.Second), kgo.HeartbeatInterval(3*time.Second))
 		if err != nil {
@@ -292,6 +305,7 @@ func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error
 	if err = s.quarantine(op, r, err); err != nil {
 		return fmt.Errorf("cannot persist failed delivery: %w", err)
 	}
+	s.changed.Store(true)
 	activity.WithLabelValues(role, "dead_letter").Inc()
 	span.SetStatus(codes.Error, "delivery quarantined")
 	return nil

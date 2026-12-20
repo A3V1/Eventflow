@@ -252,6 +252,10 @@ nav a.active svg {
   background: #19ac73;
   box-shadow: 0 0 0 4px #e2f7ef;
 }
+.indicator.polling:before {
+  background: #dc820c;
+  box-shadow: 0 0 0 4px #fff2de;
+}
 .heading,
 footer,
 .between {
@@ -592,6 +596,8 @@ tbody tr[data-order]:hover,
 }
 #eventPanel .indicator {
   font-size: 12px;
+}
+#eventPanel .indicator.online {
   color: var(--green);
 }
 #feed {

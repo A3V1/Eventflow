@@ -1,11 +1,55 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
+	"eventflow/internal/testinfra/testdb"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
+
+func TestSnapshotSeparatesDeliveryStages(t *testing.T) {
+	db := testdb.New(t)
+	ctx := t.Context()
+	// Give each stage a different delivery state. Include another sale to
+	// catch leakage from previous trials.
+	_, err := db.Exec(ctx, `
+		INSERT INTO inventory.products VALUES ('other',1);
+		INSERT INTO sales.checkouts(request_key,sku,quantity,simulation,status)
+		    VALUES ('a','flash',1,'approve','confirmed'), ('b','other',1,'approve','pending');
+		INSERT INTO events.history(id,entity,topic,partition_key,envelope)
+		    SELECT gen_random_uuid(),id::text,topic,sku,'{}'
+		    FROM sales.checkouts CROSS JOIN unnest(ARRAY['inventory.commands','payments.commands',
+		        'orders.events','notifications.events']) AS topic;
+		INSERT INTO events.history(id,entity,topic,partition_key,envelope)
+		    SELECT gen_random_uuid(),sku,'events.raw',sku,'{}' FROM inventory.products;
+		INSERT INTO events.outbox(event_id,traceparent) SELECT id,'' FROM events.history WHERE topic='inventory.commands';
+		INSERT INTO events.processed(event_id) SELECT id FROM events.history WHERE topic='orders.events';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want map[string]int) {
+		t.Helper()
+		var got map[string]int
+		if err := db.QueryRow(ctx, snapshot, []string{"flash"}).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("snapshot = %v, want %v", got, want)
+		}
+	}
+	check(map[string]int{"total": 1, "confirmed": 1, "queued": 1, "inventory": 0, "payment": 1,
+		"order": 0, "notification": 1, "ingestion": 1, "ingested": 0})
+	_, err = db.Exec(ctx, `
+		DELETE FROM events.outbox;
+		INSERT INTO events.processed(event_id) SELECT id FROM events.history ON CONFLICT DO NOTHING;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]int{"total": 1, "confirmed": 1, "queued": 0, "inventory": 0, "payment": 0,
+		"order": 0, "notification": 0, "ingestion": 0, "ingested": 1})
+}
 
 func TestSaleLayouts(t *testing.T) {
 	const prefix = "bench-1234567890abcdef1234567890abcdef"

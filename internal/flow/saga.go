@@ -67,8 +67,11 @@ func (s *Service) apply(ctx context.Context, topic string, batch []delivery) err
 		}
 		return nil
 	})
-	if err == nil && len(keys) > 0 {
-		s.invalidate(ctx, keys...)
+	if err == nil {
+		s.changed.Store(true)
+		if len(keys) > 0 {
+			s.invalidate(ctx, keys...)
+		}
 	}
 	return err
 }

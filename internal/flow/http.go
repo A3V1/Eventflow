@@ -112,17 +112,19 @@ func (s *Service) ingest(w http.ResponseWriter, r *http.Request) {
 	result(w, 202, map[string]int{"accepted": len(inputs)}, err)
 }
 
-const orderView = `SELECT jsonb_build_object('id',c.id,'sku',c.sku,'quantity',c.quantity,
+const orderDetails = `SELECT jsonb_build_object('id',c.id,'sku',c.sku,'quantity',c.quantity,
  'status',c.status,'reason',c.reason,'created_at',c.created_at,'payment',c.simulation,
  'reservation',r.state,'payment_status',p.state,'notifications',
  (SELECT count(*) FROM messaging.notifications n WHERE n.order_id=c.id))
  FROM sales.checkouts c LEFT JOIN inventory.reservations r ON r.order_id=c.id
- LEFT JOIN billing.payments p ON p.order_id=c.id WHERE c.id=$1`
+ LEFT JOIN billing.payments p ON p.order_id=c.id WHERE c.id=`
+const orderView = orderDetails + "$1"
 const productView = `SELECT jsonb_build_object('sku',sku,'stock',stock) FROM inventory.products WHERE sku=$1`
-const timeline = `SELECT coalesce(jsonb_agg(jsonb_build_object('id',h.id,'kind',h.envelope->>'kind','topic',h.topic,
+const orderHistory = `SELECT coalesce(jsonb_agg(jsonb_build_object('id',h.id,'kind',h.envelope->>'kind','topic',h.topic,
  'created_at',h.created_at,'processed_at',p.processed_at) ORDER BY h.seq),'[]')
  FROM events.history h LEFT JOIN events.processed p ON p.event_id=h.id
- WHERE h.entity=$1 AND h.topic NOT IN ('events.raw','events.dlq')`
+ WHERE h.topic NOT IN ('events.raw','events.dlq') AND h.entity=`
+const timeline = orderHistory + "$1"
 const eventView = `SELECT jsonb_build_object('event',h.envelope,'topic',h.topic,'created_at',h.created_at,
  'processed_at',p.processed_at,'replays',(SELECT count(*) FROM events.replays WHERE event_id=h.id))
  FROM events.history h LEFT JOIN events.processed p ON p.event_id=h.id WHERE h.id=$1 AND h.topic<>'events.dlq'`
@@ -187,7 +189,9 @@ type recorded struct {
 
 func (w *recorded) WriteHeader(code int) { w.status = code; w.ResponseWriter.WriteHeader(code) }
 
-func (s *Service) Handler(apiKey, adminKey string, rate int) http.Handler {
+// Handler uses the service lifetime for upgraded connections, which are outside
+// net/http's request deadlines and shutdown tracking.
+func (s *Service) Handler(lifetime context.Context, apiKey, adminKey string, rate int) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, "ok") })
@@ -208,6 +212,7 @@ func (s *Service) Handler(apiKey, adminKey string, rate int) http.Handler {
 	serveConsole(mux)
 	api := s.api()
 	l := limiter{rate: rate}
+	mux.HandleFunc("GET /ws/orders", s.liveOrders(lifetime, apiKey, &l))
 	slots := make(chan struct{}, 128)
 	mux.HandleFunc("/", func(out http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -240,12 +245,16 @@ func (s *Service) Handler(apiKey, adminKey string, rate int) http.Handler {
 			fail(w, 503, "gateway busy")
 			return
 		}
-		if !l.allow(ctx, s.Redis) {
+		if !l.allow(ctx, s) {
 			w.Header().Set("Retry-After", "1")
 			fail(w, 429, "rate limit exceeded")
 			return
 		}
 		api.ServeHTTP(w, r.WithContext(ctx))
+		// All accepted mutations have committed by the time their handler returns.
+		if r.Method == http.MethodPost && w.status == http.StatusAccepted {
+			s.changed.Store(true)
+		}
 	})
 	return mux
 }

@@ -54,6 +54,34 @@ func saleKeys(prefix, layout string, buyers int) ([]string, error) {
 //go:embed audit.sql
 var audit string
 
+// A delivery still in the outbox has no consumer receipt either. Count it
+// once, on the publisher side, so we can tell which stage actually stalled.
+const snapshot = `
+WITH sale AS (
+    SELECT id, status FROM sales.checkouts WHERE sku=ANY($1)
+), deliveries AS (
+    SELECT h.id,h.topic FROM sale c JOIN events.history h ON h.entity=c.id::text
+    UNION ALL
+    SELECT id,topic FROM events.history WHERE entity=ANY($1) AND topic='events.raw'
+), pending AS (
+    SELECT h.topic, o.event_id IS NOT NULL AS queued, p.event_id IS NOT NULL AS processed
+    FROM deliveries h
+    LEFT JOIN events.outbox o ON o.event_id=h.id
+    LEFT JOIN events.processed p ON p.event_id=h.id
+    WHERE p.event_id IS NULL OR o.event_id IS NOT NULL OR h.topic='events.raw'
+)
+SELECT json_build_object(
+    'total', (SELECT count(*) FROM sale),
+    'confirmed', (SELECT count(*) FROM sale WHERE status='confirmed'),
+    'queued', count(*) FILTER (WHERE queued),
+    'ingestion', count(*) FILTER (WHERE NOT queued AND NOT processed AND topic='events.raw'),
+    'ingested', count(*) FILTER (WHERE processed AND topic='events.raw'),
+    'inventory', count(*) FILTER (WHERE NOT queued AND topic='inventory.commands'),
+    'payment', count(*) FILTER (WHERE NOT queued AND topic='payments.commands'),
+    'order', count(*) FILTER (WHERE NOT queued AND topic='orders.events'),
+    'notification', count(*) FILTER (WHERE NOT queued AND topic='notifications.events')
+) FROM pending`
+
 type result struct {
 	Orders, Confirmed, SoldOut, Payments, Stock int
 	Invalid, Unprocessed, Failures, Queued      int
@@ -71,6 +99,7 @@ func (r result) valid(buyers int) bool {
 
 func main() {
 	prepare := flag.Bool("prepare", false, "insert a new sale with one unit per two buyers")
+	observe := flag.Bool("snapshot", false, "print pending work by stage for the current sale")
 	sku := flag.String("sku", "", "unique benchmark product")
 	layout := flag.String("layout", "single", "inventory distribution: single, shared or spread")
 	buyers := flag.Int("buyers", 0, "expected number of orders")
@@ -83,14 +112,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	timeout := 10 * time.Minute
+	if *observe {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	db, err := pgxpool.New(ctx, url)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	if *prepare {
+	if *observe {
+		var body []byte
+		err = db.QueryRow(ctx, snapshot, keys).Scan(&body)
+		if err == nil {
+			fmt.Println(string(body))
+		}
+	} else if *prepare {
 		_, err = db.Exec(ctx, "INSERT INTO inventory.products(sku,stock) SELECT unnest($1::text[]),$2", keys, *buyers/len(keys)/2)
 		if err == nil {
 			fmt.Println(strings.Join(keys, ","))

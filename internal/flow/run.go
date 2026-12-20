@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
 
@@ -21,7 +20,7 @@ func (s *Service) Run(ctx context.Context, role, addr, key, admin string, rate i
 	} else {
 		key = ""
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := listenHTTP(addr, key != "")
 	if err != nil {
 		return err
 	}
@@ -39,7 +38,10 @@ func (s *Service) Run(ctx context.Context, role, addr, key, admin string, rate i
 	if _, ok := Consumers[role]; !ok && role != "all" && role != "publisher" && role != "gateway" {
 		return fmt.Errorf("unknown role %q", role)
 	}
-	srv := http.Server{Handler: s.Handler(key, admin, rate), ReadTimeout: 6 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second}
+	if s.Redis != nil {
+		group.Go(func() error { return s.publishChanges(ctx) })
+	}
+	srv := http.Server{Handler: s.Handler(ctx, key, admin, rate), ReadTimeout: 6 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second}
 	group.Go(func() error {
 		slog.Info("listening", "role", role, "address", ln.Addr().String())
 		err := srv.Serve(ln)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +19,8 @@ type Service struct {
 	DB      *pgxpool.Pool
 	Redis   *redis.Client
 	Brokers []string
+	cache   redisCircuit
+	changed atomic.Bool
 }
 
 type Purchase struct {

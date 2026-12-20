@@ -18,7 +18,7 @@
           <a href="#failures"><i data-icon="inbox"></i>Dead letters <b id="badge" hidden></b></a>
         </nav>
         <div class="tools">
-          <span id="connection" class="indicator">Connecting</span
+          <span id="connection" class="indicator" role="status">Connecting</span
           ><button class="icon" id="settings" title="Connection settings" aria-label="Connection settings">
             <i data-icon="settings"></i>
           </button>
@@ -117,7 +117,7 @@
         <section class="panel" id="eventPanel">
           <div class="panel-head">
             <h2>Event stream</h2>
-            <span class="indicator online">Live</span>
+            <span id="streamStatus" class="indicator">Connecting</span>
             <button class="icon" id="pause" aria-label="Pause event stream" title="Pause event stream">
               <i data-icon="pause"></i>
             </button>

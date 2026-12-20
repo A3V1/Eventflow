@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -14,9 +13,8 @@ import (
 
 	"eventflow/internal/flow"
 	"eventflow/internal/testinfra"
-	"eventflow/migrations"
+	"eventflow/internal/testinfra/testdb"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
@@ -39,7 +37,7 @@ func request(h http.Handler, method, path, key, body string, admin bool) *httpte
 
 func TestAuthValidationAndLimit(t *testing.T) {
 	s := flow.Service{}
-	h := s.Handler("demo", "secret", 100)
+	h := s.Handler(t.Context(), "demo", "secret", 100)
 	for _, path := range []string{"/", "/dashboard.js", "/dashboard.css", "/dashboard", "/orders"} {
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, httptest.NewRequest("GET", path, nil))
@@ -76,54 +74,15 @@ func TestAuthValidationAndLimit(t *testing.T) {
 	defer s.Redis.Close()
 	for _, want := range []int{400, 429} {
 		// Separate gateway instances share the Redis bucket.
-		h = s.Handler("demo", "secret", 1)
+		h = s.Handler(t.Context(), "demo", "secret", 1)
 		if got := request(h, "POST", "/orders", "", "", false).Code; got != want {
 			t.Fatalf("got %d want %d", got, want)
 		}
 	}
 }
 
-// Isolate history and consumer state from the synchronous test package.
-func database(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("set TEST_DATABASE_URL with CREATEDB privileges")
-	}
-	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(root.Close)
-	name := "flowtest_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if _, err = root.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := root.Exec(ctx, "DROP DATABASE "+name); err != nil {
-			t.Error(err)
-		}
-	})
-	dbcfg := cfg.Copy()
-	dbcfg.ConnConfig.Database = name
-	db, err := pgxpool.NewWithConfig(ctx, dbcfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	if err = migrations.Apply(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func TestDistributedFlashSale(t *testing.T) {
-	db := database(t)
+	db := testdb.New(t)
 	spans := tracetest.NewSpanRecorder()
 	original := otel.GetTracerProvider()
 	provider := sdk.NewTracerProvider(sdk.WithSpanProcessor(spans))
@@ -145,7 +104,7 @@ func TestDistributedFlashSale(t *testing.T) {
 	cache := flow.NewCache(r.Addr())
 	defer cache.Close()
 	s := flow.Service{DB: db, Redis: cache, Brokers: broker.ListenAddrs()}
-	h := s.Handler("demo", "secret", 1000)
+	h := s.Handler(ctx, "demo", "secret", 1000)
 	must := func(method, path, key, body string, want int) string {
 		t.Helper()
 		w := request(h, method, path, key, body, true)

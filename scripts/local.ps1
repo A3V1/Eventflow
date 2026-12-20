@@ -1,7 +1,9 @@
 # Runs the workspace-local portable Windows distribution. No system services.
-param([switch]$Benchmark, [switch]$Compare, [switch]$Smoke, [switch]$NoBrowser, [switch]$Stop)
+param([switch]$Benchmark, [switch]$Compare, [switch]$Stress, [switch]$Recovery,
+      [switch]$Smoke, [switch]$NoBrowser, [switch]$Stop)
 $ErrorActionPreference = 'Stop'
-if ($Compare) { $Benchmark = $true }
+if ($Compare -and ($Stress -or $Recovery)) { throw 'Run -Compare separately' }
+if ($Compare -or $Stress -or $Recovery) { $Benchmark = $true }
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root '.tools'
 $data = 'native'
@@ -85,7 +87,8 @@ try {
     Wait-FlowPort 55440
     & .\service.exe migrate
     if ($LASTEXITCODE) { throw 'Database migration failed' }
-    Start-FlowProcess redis $redis "--bind 127.0.0.1 --port 56379 --dir $data --save `"`""
+    $redisArgs = "--bind 127.0.0.1 --port 56379 --dir $data --save `"`""
+    Start-FlowProcess redis $redis $redisArgs
     Wait-FlowPort 56379
     @"
 process.roles=broker,controller
@@ -98,6 +101,8 @@ controller.listener.names=CONTROLLER
 listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
 log.dirs=$data/kafka
 offsets.topic.replication.factor=1
+broker.heartbeat.interval.ms=1000
+broker.session.timeout.ms=5000
 group.initial.rebalance.delay.ms=0
 transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
@@ -114,10 +119,12 @@ auto.create.topics.enable=false
     & .\service.exe topics
     if ($LASTEXITCODE) { throw 'Topic creation failed' }
     $port = 8080
+    $ports = @{}
     $env:EVENTFLOW_STOP_FILE = $signal
     'run' | Set-Content -Encoding ascii -LiteralPath $env:EVENTFLOW_STOP_FILE
     $running = $true
     foreach ($role in 'gateway','publisher','inventory','payment','order','notification','ingestion') {
+        $ports[$role] = $port
         $env:ADDR = "127.0.0.1:$port"
         Start-FlowProcess $role "$tools\service.exe" $role
         $port++
@@ -126,7 +133,7 @@ auto.create.topics.enable=false
     Write-Host 'EventFlow is running. Dashboard: http://127.0.0.1:8080/  Press Ctrl+C to stop.'
     if ($Benchmark) {
         $env:BENCH_DATABASE_URL = $env:DATABASE_URL
-        & "$PSScriptRoot\benchmark.ps1" -Compare:$Compare -Crash {
+        & "$PSScriptRoot\benchmark.ps1" -Compare:$Compare -Stress:$Stress -Recovery:$Recovery -Crash {
             param($role)
             $child = $byRole[$role]
             $child.Kill()
@@ -136,10 +143,13 @@ auto.create.topics.enable=false
             if ($role -eq 'kafka') {
                 Start-FlowProcess kafka $java (($javaArgs -join ' ') + " kafka.Kafka $data/server.properties")
                 Wait-FlowPort 59092
-            } elseif ($role -eq 'payment') {
-                $env:ADDR = '127.0.0.1:8083'
-                Start-FlowProcess payment "$tools\service.exe" payment
-                Wait-FlowPort 8083
+            } elseif ($role -eq 'redis') {
+                Start-FlowProcess redis $redis $redisArgs
+                Wait-FlowPort 56379
+            } else {
+                $env:ADDR = "127.0.0.1:$($ports[$role])"
+                Start-FlowProcess $role "$tools\service.exe" $role
+                Wait-FlowPort $ports[$role]
             }
         }
         Assert-FlowRunning
