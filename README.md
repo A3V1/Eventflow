@@ -19,6 +19,7 @@ The GitHub Pages demo simulates the workflow entirely in your tab. No signup or 
 3. Open **Dead letters**, simulate a timeout and replay the failed delivery. Inspect the order timeline.
 4. Search recent events in **Event explorer**. The throughput chart shows activity observed while the dashboard is open.
 5. Open **Webhooks** to try the separate developer sandbox. Choose **Analytics (fails once)**, subscribe, send the example event, refresh deliveries and replay the failure. Leaving the page clears its simulation.
+6. Open [Delivery history](https://a3v1.github.io/Eventflow/developers.html#history) and choose **Load sample history**. Filter by **Failed** to find one failure behind 120 successes. Select its event ID to compare destinations, then replay Analytics. Email should stay at one attempt.
 
 For real Kafka processing, database transactions, WebSockets and monitoring, run the full stack below. The [Pages workflow](.github/workflows/pages.yml) publishes the static landing page and browser simulations. To preview it locally with Node.js and Python, run `node pages/build.mjs` and `python -m http.server 8000 --bind 127.0.0.1 --directory _site`.
 

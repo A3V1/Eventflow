@@ -34,8 +34,8 @@ const developer = (await readFile('internal/flow/developer/index.html', 'utf8'))
   )
   .replace(
     /<p>Run requests.*?<\/p>/,
-    '<p>Browser sandbox ? Example keys only. No network requests. Reloading clears this playground. Subscribe to cart.created, send the example, then refresh deliveries.</p>',
+    '<p>Browser sandbox · Example keys only. No network requests. Reloading clears this playground. <a class="jump" href="#history">Try delivery history ↓</a></p>',
   )
-  .replace('<section class="auth">', '<section hidden>')
+  .replace('<section class="auth" id="credentials">', '<section hidden>')
   .replace('<option value="system">System events</option>', '');
 await writeFile('_site/developers.html', developer);

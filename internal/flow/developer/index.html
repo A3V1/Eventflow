@@ -9,7 +9,7 @@
 <main>
 <h1>Developer console</h1>
 <p>Run requests against this gateway. Changes affect your project. Credentials stay in this tab until reload.</p>
-<section class="auth">
+<section class="auth" id="credentials">
 <label>Project or publisher key<input id="api" type="password" autocomplete="off" placeholder="X-API-Key"></label>
 <label>Admin key<input id="admin" type="password" autocomplete="off" placeholder="X-Admin-Key"></label>
 <button id="refresh">Load project</button></section>
@@ -25,7 +25,7 @@
 <label>Source<select id="source"><option value="app">Application events</option><option value="system">System events</option></select></label>
 <label>Event type<input id="type" value="cart.created"></label>
 <label>Destination<select id="target"></select></label>
-<button id="subscribe" disabled>Subscribe</button><div id="subscriptions"></div></section>
+<button id="subscribe" disabled>Subscribe</button> <a class="jump" href="#history">View deliveries ↓</a><div id="subscriptions"></div></section>
 <section id="playground"><h2>Publish events</h2><p>Send 1–100 objects. Keep the same UUID for retries. A 202 response means accepted for processing.</p>
 <code>POST /events</code>
 <label>JSON body<textarea id="body" rows="11" spellcheck="false"></textarea></label>
@@ -35,7 +35,42 @@
 <label>Event ID<input id="event"></label><button id="lookup">Look up event</button>
 <pre id="output">No request yet.</pre><button id="copyResponse" class="secondary">Copy response</button></section>
 </div>
-<section><h2>Webhook deliveries</h2><p>Latest 100 deliveries. Replay a failed delivery without resending to successful destinations.</p>
-<code>GET /admin/deliveries</code> <button id="reload" class="secondary">Refresh deliveries</button>
-<p id="counts"></p><div id="deliveries"></div></section>
+<section id="history" aria-labelledby="historyTitle">
+  <div class="historyHeading">
+    <div><h2 id="historyTitle">Delivery history</h2>
+    <p>Find a webhook and replay only the destination that failed.</p></div>
+    <button id="reload" class="secondary">Refresh deliveries</button>
+  </div>
+  <div id="tryHistory" hidden>
+    <span>Try finding one failure buried under 120 successful deliveries.</span>
+    <button id="seedHistory">Load sample history</button>
+  </div>
+  <form id="filters">
+    <label>Status<select id="deliveryStatus" name="status">
+      <option value="">All statuses</option><option value="failed">Failed</option>
+      <option value="delivered">Delivered</option><option value="pending">Pending</option>
+      <option value="sending">Sending</option><option value="cancelled">Cancelled</option>
+    </select></label>
+    <label>Destination<select id="deliveryTarget" name="target"><option value="">All destinations</option></select></label>
+    <label class="eventQuery">Event ID<input id="deliveryEvent" name="event_id" type="search" placeholder="Paste an event UUID" spellcheck="false" autocomplete="off"></label>
+    <button type="submit">Search</button>
+    <button type="button" id="resetFilters" class="secondary">Clear</button>
+  </form>
+  <p id="historyMessage" role="status"><a class="jump" href="#credentials">Load a project ↑</a> to see its deliveries.</p>
+  <div id="deliveries"></div>
+  <template id="deliveryRow">
+    <article class="row delivery">
+      <span class="state"></span>
+      <div class="destination"><strong></strong><time></time></div>
+      <div class="identity"><small>Event ID</small><button class="findEvent" title="Show all destinations for this event"></button></div>
+      <div class="result"><span></span><small></small></div>
+      <button class="replay" hidden>Replay</button>
+    </article>
+  </template>
+  <div class="pagination" id="pager" hidden>
+    <span id="counts"></span>
+    <button id="newer" class="secondary">← Newer</button>
+    <button id="older" class="secondary">Older →</button>
+  </div>
+</section>
 </main></body></html>

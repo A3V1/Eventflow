@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -116,11 +117,77 @@ func (s *Service) developerAPI(m *http.ServeMux) {
  ), cancelled AS (UPDATE events.deliveries SET status='cancelled',updated_at=now()
  WHERE subscription_id IN (SELECT id FROM disabled) AND status IN ('pending','sending'))
  SELECT id FROM disabled`))
-	m.HandleFunc("GET /admin/deliveries", s.query(`SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY created_at DESC),'[]')
- FROM (SELECT d.*,s.target FROM events.deliveries d JOIN events.subscriptions s ON s.id=d.subscription_id
- ORDER BY d.created_at DESC LIMIT 100) d`, false))
+	m.HandleFunc("GET /admin/deliveries", s.listDeliveries)
 	m.HandleFunc("POST /admin/deliveries/{id}/replay", s.updateResource(`UPDATE events.deliveries d SET status='pending',attempts=0,replays=replays+1,due_at=now(),updated_at=now()
  WHERE d.id=$1 AND status='failed' AND EXISTS(SELECT FROM events.subscriptions WHERE id=d.subscription_id AND disabled_at IS NULL)`))
+}
+
+// Return the original JSON array shape. The last visible ID anchors the next
+// page even if a replay changes its status or a newer delivery arrives.
+func (s *Service) listDeliveries(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	status, target := q.Get("status"), q.Get("target")
+	event, cursor := q.Get("event_id"), q.Get("cursor")
+	limit := 100
+	if q.Has("limit") {
+		var err error
+		limit, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			fail(w, 400, "limit must be between 1 and 100")
+			return
+		}
+	}
+	switch status {
+	case "", "pending", "sending", "delivered", "failed", "cancelled":
+	default:
+		fail(w, 400, "invalid delivery status")
+		return
+	}
+	if (target != "" && !token.MatchString(target)) || (event != "" && !validID(event)) || (cursor != "" && !validID(cursor)) {
+		fail(w, 400, "expected a target name and UUIDs for event_id and cursor")
+		return
+	}
+
+	query := `SELECT d.id::text, to_jsonb(d) || jsonb_build_object('target', s.target, 'active', s.disabled_at IS NULL)
+ FROM events.deliveries d JOIN events.subscriptions s ON s.id=d.subscription_id WHERE true`
+	args := pgx.NamedArgs{"limit": limit + 1}
+	if status != "" {
+		query += " AND d.status=@status"
+		args["status"] = status
+	}
+	if target != "" {
+		query += " AND s.target=@target"
+		args["target"] = target
+	}
+	if event != "" {
+		query += " AND d.event_id=@event"
+		args["event"] = event
+	}
+	if cursor != "" {
+		query += " AND (d.created_at,d.id) < (SELECT created_at,id FROM events.deliveries WHERE id=@cursor)"
+		args["cursor"] = cursor
+	}
+	rows, err := s.DB.Query(r.Context(), query+" ORDER BY d.created_at DESC,d.id DESC LIMIT @limit", args)
+	if err != nil {
+		result(w, 200, nil, err)
+		return
+	}
+	defer rows.Close()
+	items := make([]json.RawMessage, 0, limit)
+	var last string
+	for rows.Next() {
+		if len(items) == limit {
+			w.Header().Set("X-Next-Cursor", last)
+			break
+		}
+		var item json.RawMessage
+		if err := rows.Scan(&last, &item); err != nil {
+			result(w, 200, nil, err)
+			return
+		}
+		items = append(items, item)
+	}
+	result(w, 200, items, rows.Err())
 }
 
 func (s *Service) updateResource(sql string) http.HandlerFunc {

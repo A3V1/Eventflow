@@ -54,6 +54,8 @@ docker compose -f compose.yaml -f sdk/compose.yaml start receiver
 
 Click **Replay** beside that row and refresh. The delivery should succeed with its original delivery ID. Replaying a webhook is separate from replaying an internal Kafka failure on the order dashboard.
 
+In [Delivery history](http://127.0.0.1:8080/developers#history), select **Failed** to search across the whole project. Narrow the results by destination or paste a full event UUID. **Older** and **Newer** move through ten matches at a time. Counts apply to the visible page. Selecting an event ID clears the other filters to show all destinations for that event. Only failed deliveries on active subscriptions can be replayed.
+
 ## 5. Publish from Go
 
 The [SDK](sdk/client.go) is a separate Go module. Run the included publisher from PowerShell 7 with Go 1.22 or later.
@@ -99,10 +101,16 @@ Use `X-API-Key` for every route below. Admin routes also require `X-Admin-Key` f
 | POST /admin/subscriptions | Subscribe with `{"source":"app","type":"cart.created","target":"audit"}`. |
 | GET /admin/subscriptions | List active and disabled subscriptions. |
 | DELETE /admin/subscriptions/{id} | Disable future sends and cancel queued deliveries. An in-flight request can still arrive. |
-| GET /admin/deliveries | Inspect the latest 100 delivery records, attempt counts and results. |
+| GET /admin/deliveries | Search delivery history, including attempt counts, results and whether the subscription is active. |
 | POST /admin/deliveries/{id}/replay | Retry one failed delivery belonging to an active subscription. |
 
 A type matches exactly or uses `*` for all types in its source. The `app` source matches caller-supplied types. The `system` source matches internal workflow kinds such as `order.confirmed`. Sending an application event named `order.confirmed` cannot impersonate an internal payment or order transition. Subscriptions apply at processing time. Overlapping subscriptions each receive a delivery.
+
+### Search delivery history
+
+`GET /admin/deliveries?status=failed&target=audit&limit=10` returns a JSON array, newest first. All parameters are optional. Combine `status` (pending, sending, delivered, failed or cancelled), `target` (exact name) and `event_id` (event UUID). The default limit is 100 and the allowed range is 1–100.
+
+When more matches exist, the response includes an `X-Next-Cursor` header. Pass that value as `cursor` on the next request with the same filters. Stop when the header is absent. The cursor uses the last visible delivery's creation time and ID for ordering. Replay can change a delivery's status while you browse. Omit the cursor to refresh from the newest match.
 
 ## Running your own receiver
 

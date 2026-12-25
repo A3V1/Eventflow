@@ -3,6 +3,42 @@
   const store = { targets: ['Email', 'Analytics (fails once)'], keys: [], subscriptions: [], deliveries: [] };
   const events = new Map();
   const id = () => crypto.randomUUID();
+  // Optional history for testing pagination without sending 120 examples.
+  window.seedHistory = () => {
+    const start = Date.now() - 60000;
+    for (let i = 0; i < 120; i++) {
+      const event = { id: id(), type: 'cart.created', entity_id: 'sample-' + i, data: { items: 1 } };
+      events.set(event.id, event);
+      const row = { event_id: event.id, created_at: new Date(start - i * 60000).toISOString(), attempts: 1 };
+      store.deliveries.push({
+        ...row,
+        id: id(),
+        target: store.targets[0],
+        status: 'delivered',
+        last_result: 'HTTP 204',
+      });
+      if (i === 119)
+        store.deliveries.push({
+          ...row,
+          id: id(),
+          target: store.targets[1],
+          status: 'failed',
+          last_result: 'HTTP 503',
+        });
+    }
+  };
+  function historyPage(params) {
+    const cursor = params.get('cursor');
+    const start = cursor ? store.deliveries.findIndex((d) => d.id === cursor) + 1 : 0;
+    const limit = Number(params.get('limit') || 100);
+    const items = store.deliveries
+      .slice(start)
+      .filter((d) => ['target', 'event_id', 'status'].every((k) => !params.has(k) || d[k] === params.get(k)));
+    const data = items.slice(0, limit).map((d) => ({ ...d, active: !d.subscription?.disabled_at }));
+    const headers = new Headers();
+    if (items.length > limit) headers.set('X-Next-Cursor', data.at(-1).id);
+    return { ok: true, status: 200, headers, json: async () => data };
+  }
   function run(path, method, body) {
     const [, area, resource, key] = path.split('/');
     if (area === 'events') {
@@ -32,23 +68,25 @@
           const failed = sub.target === store.targets[1];
           store.deliveries.unshift({
             id: id(),
+            created_at: new Date().toISOString(),
+            subscription: sub,
             target: sub.target,
             event_id: event.id,
             status: failed ? 'failed' : 'delivered',
             attempts: 1,
-            last_result: failed ? '503' : '200',
+            last_result: failed ? 'HTTP 503' : 'HTTP 200',
           });
         }
       }
       return { accepted: body.length, message: 'Refresh deliveries to inspect matching subscriptions.' };
     }
     const list = store[resource];
-    if (method === 'GET') return resource === 'deliveries' ? list.slice(0, 100) : list;
+    if (method === 'GET') return list;
     if (key) {
       const item = list.find((x) => x.id === key);
       if (method === 'DELETE')
         item[resource === 'keys' ? 'revoked_at' : 'disabled_at'] = new Date().toISOString();
-      else Object.assign(item, { status: 'delivered', attempts: item.attempts + 1, last_result: '200' });
+      else Object.assign(item, { status: 'delivered', attempts: item.attempts + 1, last_result: 'HTTP 200' });
       return item;
     }
     if (!(body.name || body.type)?.trim()) throw Error('Please enter a name or event type.');
@@ -57,6 +95,8 @@
     return { ...item, secret: 'example_' + id() };
   }
   window.demoRequest = (path, method, body) => {
+    const url = new URL(path, 'https://demo.invalid');
+    if (method === 'GET' && url.pathname === '/admin/deliveries') return historyPage(url.searchParams);
     const result = run(path, method, body);
     return { ok: true, status: path === '/events' ? 202 : 200, json: async () => structuredClone(result) };
   };
