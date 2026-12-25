@@ -5,19 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>EventFlow · Dashboard</title>
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/dashboard.css" />
+    <link rel="stylesheet" href="/workspace.css" />
     <script defer src="/dashboard.js"></script>
   </head>
   <body>
     <header>
       <div class="wrap bar">
-        <a class="brand" href="#overview"><img src="/mark.svg" width="32" height="32" alt="" />EventFlow</a>
-        <nav>
-          <a href="#overview"><i data-icon="grid"></i>Overview</a>
-          <a href="#orders"><i data-icon="bag"></i>Orders</a>
-          <a href="#failures"><i data-icon="inbox"></i>Dead letters <b id="badge" hidden></b></a>
-        </nav>
+        <a class="brand" href="#overview" id="home"><img src="/mark.svg" width="28" height="28" alt="" />EventFlow</a>
+        <span class="env">Self-hosted</span>
         <div class="tools">
+          <button id="theme" class="icon" aria-label="Change theme"></button>
           <span id="connection" class="indicator" role="status">Connecting</span
           ><button class="icon" id="settings" title="Connection settings" aria-label="Connection settings">
             <i data-icon="settings"></i>
@@ -25,6 +24,20 @@
         </div>
       </div>
     </header>
+    <nav id="sidebar" aria-label="Workspace">
+      <button class="icon" id="collapse" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" class="line"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+      <small>Workspace</small>
+      <a href="#overview" title="Overview"><i data-icon="grid"></i><span>Overview</span></a>
+      <a href="#events" title="Event explorer"><i data-icon="activity"></i><span>Event explorer</span></a>
+      <a href="#orders" title="Orders"><i data-icon="bag"></i><span>Orders</span></a>
+      <a href="#failures" title="Dead letters"><i data-icon="inbox"></i><span>Dead letters</span> <b id="badge" hidden></b></a>
+      <small>Developers</small>
+      <a href="/developers#webhooks" title="Webhooks"><i data-icon="kafka"></i><span>Webhooks</span></a>
+      <a href="/developers#key-management" title="API keys"><i data-icon="settings"></i><span>API keys</span></a>
+      <a href="/developers#playground" title="API playground"><i data-icon="play"></i><span>API playground</span></a>
+      <a href="https://github.com/A3V1/Eventflow/blob/main/SELF_HOSTING.md" title="Documentation"><i data-icon="receipt"></i><span>Documentation ↗</span></a>
+      <a href="https://github.com/A3V1/Eventflow" title="Source"><i data-icon="box"></i><span>Source ↗</span></a>
+    </nav>
     <main class="wrap">
       <div class="heading">
         <div>
@@ -38,6 +51,11 @@
       </div>
       <div id="problem" class="banner" role="alert" hidden></div>
       <button id="batch" class="banner" hidden></button>
+      <section id="explorer" class="panel" hidden>
+        <div class="panel-head filters"><label class="search"><i data-icon="search"></i><input type="search" id="eventSearch" placeholder="Search type, topic or ID" aria-label="Search events"></label>
+        <select id="eventFilter" aria-label="Event status"><option value="">All events</option><option value="processed">Processed</option><option value="waiting">Waiting</option><option value="failed">Dead letters</option></select></div>
+        <div id="matches"></div>
+      </section>
       <section id="overview">
         <div class="stats">
           <article>
@@ -59,6 +77,12 @@
             <div>Dead letters<strong id="failures">—</strong><small id="replays">— replays</small></div>
           </article>
         </div>
+        <section class="panel throughput">
+          <div class="panel-head"><h2>Event throughput</h2><span id="rate" class="mono">0 events/s</span><select id="range" aria-label="Chart time range"><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></div>
+          <div class="plot"><svg id="chart" viewBox="0 0 900 120" preserveAspectRatio="none" role="img" aria-label="Processed events per second since opening the dashboard"></svg>
+          <span id="peak"></span><span id="hint" hidden></span></div>
+          <div class="axis"><span id="ago">60s ago</span><span>Observed in this tab</span><span>Now</span></div>
+        </section>
         <section class="panel pipeline">
           <div class="panel-head">
             <h2>Event pipeline</h2>

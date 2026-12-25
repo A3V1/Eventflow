@@ -14,7 +14,7 @@ var console embed.FS
 // Only the static shell is public. Data and recovery operations go through
 // the same authentication and rate limiting as other gateway clients.
 func serveConsole(mux *http.ServeMux) {
-	for path, file := range map[string]string{"/{$}": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/mark.svg": "mark.svg"} {
+	for path, file := range map[string]string{"/{$}": "index.html", "/dashboard.css": "dashboard.css", "/dashboard.js": "dashboard.js", "/mark.svg": "mark.svg", "/theme.js": "theme.js", "/workspace.css": "workspace.css"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
 			w.Header().Set("Cache-Control", "no-cache")

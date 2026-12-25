@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'pages/**'
+      - 'internal/flow/developer/**'
       - 'internal/flow/console/**'
       - '.github/workflows/pages.yml'
 
@@ -29,9 +30,8 @@ jobs:
           persist-credentials: false
       - uses: actions/configure-pages@v5
       - run: |
-          node --check pages/demo.js
-          node --check internal/flow/console/dashboard.js
           node pages/build.mjs
+          for file in _site/*.js; do node --check "$file" || exit 1; done
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

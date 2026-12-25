@@ -1,0 +1,265 @@
+:root {
+  --ink: #171717;
+  --surface: #fff;
+  --base: #fafafa;
+  --subtle: #f1f1f1;
+  --border: #e5e5e5;
+  --text: #525252;
+  --muted: #666;
+  --accent: #0068d6;
+  --rail: 212px;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #ededed;
+  --surface: #0b0b0b;
+  --base: #050505;
+  --subtle: #1c1c1c;
+  --border: #292929;
+  --text: #bbb;
+  --muted: #999;
+  --accent: #52a8ff;
+  --green: #48d597;
+  --red: #ff7777;
+}
+[data-theme='dark'] .brand img {
+  filter: invert(1);
+}
+header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.bar.wrap {
+  height: 64px;
+  gap: 16px;
+  padding: 0 22px;
+  max-width: none;
+}
+.env {
+  font-size: 12px;
+  color: var(--text);
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+#sidebar {
+  position: fixed;
+  inset: 64px auto 0 0;
+  width: var(--rail);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  padding: 14px 12px;
+  overflow: auto;
+  z-index: 4;
+}
+#sidebar a {
+  height: 38px;
+  flex: none;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 14px;
+  gap: 11px;
+  white-space: nowrap;
+}
+#sidebar a.active:after {
+  display: none;
+}
+#sidebar a:is(.active, :hover) {
+  background: var(--subtle);
+}
+#sidebar small {
+  color: var(--muted);
+  padding: 20px 10px 7px;
+  font-size: 12px;
+}
+#collapse {
+  align-self: flex-end;
+}
+main.wrap {
+  margin-left: var(--rail);
+  padding: 0 3vw 24px;
+  max-width: 1540px;
+}
+.panel,
+.stats article {
+  border-radius: 12px;
+}
+.throughput {
+  margin: 20px 0;
+}
+.throughput .panel-head {
+  justify-content: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  height: auto;
+  padding: 14px 20px;
+}
+
+[data-theme='dark'] .orange {
+  color: #ffaf60;
+}
+[data-theme='dark'] .blue {
+  color: var(--accent);
+}
+[data-theme='dark'] .violet {
+  color: #b599ff;
+}
+[data-theme='dark'] .red {
+  color: var(--red);
+}
+[data-theme='dark'] :is(.blue, .orange, .violet) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+#range,
+#eventFilter {
+  width: auto;
+  margin-left: auto;
+}
+
+#rate {
+  color: var(--accent);
+  font-size: 13px;
+}
+.plot {
+  margin: 16px 20px 6px;
+  height: 112px;
+  position: relative;
+  background: linear-gradient(var(--border) 1px, transparent 1px) 0 0/100% 25%;
+}
+#chart {
+  width: 100%;
+  height: 100%;
+  fill: var(--accent);
+}
+.axis,
+#peak,
+#hint {
+  font: 12px monospace;
+  color: var(--muted);
+}
+#peak,
+#hint {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  pointer-events: none;
+  background: var(--surface);
+}
+#hint {
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--ink);
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 20px 14px;
+}
+#matches .event {
+  width: 100%;
+  height: auto;
+  padding: 16px;
+  text-align: left;
+  justify-content: start;
+}
+#matches .event > span:nth-child(2) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+#matches small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+#matches .pill {
+  margin-left: auto;
+}
+dialog {
+  color: var(--ink);
+}
+@media (min-width: 901px) {
+  .collapsed {
+    --rail: 66px;
+  }
+  .collapsed #sidebar :is(span, small, b) {
+    display: none;
+  }
+  .collapsed #sidebar a {
+    justify-content: center;
+  }
+}
+@media (max-width: 1160px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  :root {
+    --rail: 0px;
+  }
+  #sidebar {
+    position: sticky;
+    top: 64px;
+    flex-direction: row;
+    width: 100%;
+    padding: 6px 10px;
+    height: auto;
+    order: initial;
+    border-bottom: 1px solid var(--border);
+  }
+  #sidebar small,
+  #collapse {
+    display: none;
+  }
+  .bar.wrap {
+    flex-wrap: nowrap;
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .tools {
+    gap: 8px;
+  }
+  main.wrap {
+    padding: 0 4% 20px;
+  }
+}
+@media (max-width: 600px) {
+  .env,
+  #matches time,
+  .tools:before {
+    display: none;
+  }
+  .throughput .panel-head {
+    padding: 12px;
+    gap: 8px;
+  }
+  #rate {
+    order: 3;
+    width: 100%;
+  }
+  #range {
+    width: auto;
+    font-size: 12px;
+  }
+  .filters {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 12px;
+    gap: 10px;
+  }
+  .axis {
+    font-size: 10px;
+  }
+}

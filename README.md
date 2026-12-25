@@ -8,17 +8,19 @@ EventFlow is a Go backend for flash-sale orders and event ingestion. The gateway
 
 Suppose your booking app needs to notify a customer and update a sales report. Publish one `ticket.booked` event and subscribe both services. If reporting is offline, EventFlow retries that delivery. You can replay it later without emailing the customer again. Receivers should deduplicate each delivery ID.
 
-Follow the [self-hosting walkthrough](SELF_HOSTING.md) to run the [developer console](http://127.0.0.1:8080/developers), issue a publisher key and verify a signed webhook with the [Go SDK](sdk/). These features run on the self-hosted backend. The public browser demo uses simulated orders.
+Follow the [self-hosting walkthrough](SELF_HOSTING.md) to run the [developer console](http://127.0.0.1:8080/developers), issue a publisher key and verify a signed webhook with the [Go SDK](sdk/). These features run on the self-hosted backend. The public demo simulates orders and developer tools.
 
 ## Try it in your browser
 
 The GitHub Pages demo simulates the workflow entirely in your tab. No signup or API keys are needed. Reload to reset the 100 units of stock.
 
-1. Choose **Flash sale** and enter 120 buyers. See how many orders succeed when stock runs out.
+1. Select **Explore live demo**, then **Flash sale** and enter 120 buyers. See how many orders succeed when stock runs out.
 2. Refund the confirmed orders to restore stock.
 3. Open **Dead letters**, simulate a timeout and replay the failed delivery. Inspect the order timeline.
+4. Search recent events in **Event explorer**. The throughput chart shows activity observed while the dashboard is open.
+5. Open **Webhooks** to try the separate developer sandbox. Choose **Analytics (fails once)**, subscribe, send the example event, refresh deliveries and replay the failure. Leaving the page clears its simulation.
 
-For real Kafka processing, database transactions, WebSockets and monitoring, run the full stack below. The [Pages workflow](.github/workflows/pages.yml) publishes only the dashboard assets and simulator. To preview it locally with Node.js and Python, run `node pages/build.mjs` and `python -m http.server 8000 --bind 127.0.0.1 --directory _site`.
+For real Kafka processing, database transactions, WebSockets and monitoring, run the full stack below. The [Pages workflow](.github/workflows/pages.yml) publishes the static landing page and browser simulations. To preview it locally with Node.js and Python, run `node pages/build.mjs` and `python -m http.server 8000 --bind 127.0.0.1 --directory _site`.
 
 ## Run locally
 

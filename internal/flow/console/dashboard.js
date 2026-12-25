@@ -76,13 +76,97 @@ let detailID = '',
   toastTimer,
   version = 0;
 const modal = $('modal');
-if (!window.eventFlowDemo) {
-  const developers = document.createElement('a');
-  developers.className = 'text';
-  developers.href = '/developers';
-  developers.textContent = 'Developer console';
-  $('refresh').before(developers);
+$('collapse').onclick = () => {
+  const collapsed = document.body.classList.toggle('collapsed');
+  $('collapse').setAttribute('aria-expanded', String(!collapsed));
+};
+let samples = [],
+  previousCount;
+function recordActivity(total) {
+  const second = Math.floor(Date.now() / 1000);
+  if (previousCount === undefined || total < previousCount) samples = [];
+  if (samples.at(-1)?.second !== second) samples.push({ second, count: 0 });
+  samples.at(-1).count += Math.max(0, total - (previousCount ?? total));
+  previousCount = total;
+  samples = samples.filter((sample) => second - sample.second < 300);
+  drawChart();
 }
+let buckets = [];
+function drawChart() {
+  const range = Number($('range').value);
+  const now = Math.floor(Date.now() / 1000);
+  const width = range / 60;
+  buckets = Array(60).fill(0);
+  for (const { second, count } of samples) {
+    const index = 59 - Math.floor((now - second) / width);
+    if (index >= 0 && index < 60) buckets[index] += count;
+  }
+  const peak = Math.max(...buckets);
+  $('rate').textContent = buckets[59] / width + ' events/s';
+  $('peak').textContent = 'Peak ' + peak / width + '/s';
+  $('ago').textContent = range === 60 ? '60s ago' : '5m ago';
+  $('chart').innerHTML = buckets
+    .map((value, i) => {
+      const height = peak ? (99 * value) / peak : 0;
+      return `<rect x="${i * 15}" y="${119 - height}" width="12" height="${height + 1}" rx="1" />`;
+    })
+    .join('');
+}
+$('range').onchange = drawChart;
+$('chart').onpointermove = (e) => {
+  const i = Math.min(
+    59,
+    Math.max(
+      0,
+      Math.floor(
+        (60 * (e.clientX - e.currentTarget.getBoundingClientRect().left)) / e.currentTarget.clientWidth,
+      ),
+    ),
+  );
+  const width = Number($('range').value) / 60;
+  $('hint').hidden = false;
+  $('hint').textContent = (59 - i) * width + '–' + (60 - i) * width + 's ago · ' + buckets[i] + ' processed';
+};
+$('chart').onpointerleave = () => ($('hint').hidden = true);
+setInterval(() => {
+  if (!document.hidden && page === 'overview') drawChart();
+}, 1000);
+
+function explore() {
+  const q = $('eventSearch').value.trim().toLowerCase();
+  const status = $('eventFilter').value;
+  const rows = (summary?.feed || [])
+    .map((event) => {
+      const state =
+        event.kind === 'delivery.failed' ? 'failed' : event.processed_at ? 'processed' : 'waiting';
+      if (status && state !== status) return '';
+      if (![event.id, event.entity, event.topic, event.name, event.kind].join(' ').toLowerCase().includes(q))
+        return '';
+      return `<button class="event" data-event="${esc(event.id)}">${eventIcon(event.kind)}
+      <span><span class="mono">${esc(event.name || event.kind)}</span><small>${esc(event.topic)} · ${esc(event.entity)}</small></span>
+      <span class="pill ${state === 'processed' ? 'green' : state === 'failed' ? 'red' : 'orange'}">${label(state)}</span>
+      <time>${clock(event.created_at)}</time></button>`;
+    })
+    .join('');
+  render(
+    'matches',
+    rows || empty('search', 'No matching events', 'Try a different filter or place an order.'),
+  );
+}
+$('eventSearch').oninput = $('eventFilter').onchange = explore;
+$('matches').onclick = (e) => {
+  const id = e.target.closest('[data-event]')?.dataset.event;
+  const event = summary?.feed.find((item) => item.id === id);
+  if (!event) return;
+  if (event.kind === 'raw') return raw(id);
+  show(
+    'Event details',
+    `<pre>${esc(JSON.stringify(event, null, 2))}</pre>` +
+      (event.kind === 'delivery.failed'
+        ? '<button data-dead>Dead letters</button>'
+        : `<button data-order="${esc(event.entity)}">Inspect order</button>`),
+  );
+};
 function toast(text) {
   $('toast').textContent = text;
   $('toast').hidden = false;
@@ -120,7 +204,10 @@ async function api(path, body, idempotency, credentials = { key, admin }) {
       {
         401: 'Check your API key in connection settings.',
         403: 'An admin key is required. Open connection settings.',
-        429: data.error === 'daily quota exceeded' ? 'Daily quota reached. Resets at midnight UTC.' : 'Too many requests. Wait a moment and retry.',
+        429:
+          data.error === 'daily quota exceeded'
+            ? 'Daily quota reached. Resets at midnight UTC.'
+            : 'Too many requests. Wait a moment and retry.',
       }[res.status] || data.error;
     throw Object.assign(new Error(message), { status: res.status });
   }
@@ -146,7 +233,9 @@ function statusLink(online, text) {
   indicator.classList.toggle('online', online && live);
   indicator.classList.toggle('polling', online && !live);
   indicator.title = online
-    ? live ? 'WebSocket connected' : 'Checking every 1.5 seconds while reconnecting'
+    ? live
+      ? 'WebSocket connected'
+      : 'Checking every 1.5 seconds while reconnecting'
     : '';
   if (indicator.textContent !== text) indicator.textContent = text;
   streamStatus();
@@ -417,6 +506,8 @@ async function sync(snapshot) {
     summary = data;
     failed = errors;
     setStats(data);
+    recordActivity(data.processed);
+    if (page === 'events') explore();
     if (page !== 'failures') orderRows(orders);
     else deadLetters();
     if (page === 'overview') {
@@ -454,15 +545,20 @@ async function sync(snapshot) {
   }
 }
 function navigate() {
-  page = ['orders', 'failures'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
+  page = ['orders', 'failures', 'events'].includes(location.hash.slice(1))
+    ? location.hash.slice(1)
+    : 'overview';
   version++;
   offset = 0;
   animation++;
   frame = 6;
   recorded = null;
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.hash === '#' + page));
+  document
+    .querySelectorAll('nav a')
+    .forEach((a) => a.classList.toggle('active', a.getAttribute('href') === '#' + page));
   const [title, desc] = {
     overview: ['Overview', 'Monitor order processing and simulate a flash sale.'],
+    events: ['Event explorer', 'Search the latest 30 events by ID, entity, topic or type.'],
     orders: ['Orders', 'Select an order to inspect its events or request a refund.'],
     failures: [
       'Dead letters',
@@ -474,7 +570,8 @@ function navigate() {
   document.title = 'EventFlow · ' + title;
   $('overview').hidden = $('recentHead').hidden = $('eventPanel').hidden = page !== 'overview';
   $('filters').hidden = $('pager').hidden = page !== 'orders';
-  $('panels').hidden = page === 'failures';
+  $('explorer').hidden = page !== 'events';
+  $('panels').hidden = page === 'failures' || page === 'events';
   $('dead').hidden = page !== 'failures';
   $('panels').classList.toggle('split', page === 'overview');
   window.scrollTo(0, 0);
@@ -502,9 +599,15 @@ function settings() {
       if (!form.isConnected || !modal.open || batch?.busy) return;
       disconnect();
       if (key !== next.key) {
+        previousCount = undefined;
+        samples = [];
+        render('matches', '');
+        $('eventSearch').value = $('eventFilter').value = '';
         batch = null;
         drawBatch();
-        try { sessionStorage.removeItem('eventflow.sale'); } catch {}
+        try {
+          sessionStorage.removeItem('eventflow.sale');
+        } catch {}
         $('search').value = $('filter').value = '';
         summary = data;
         setStats(data);
@@ -753,6 +856,7 @@ document.addEventListener('click', async (e) => {
   if (d.order) return inspect(d.order);
   if (d.raw) return raw(d.raw);
   if ('dead' in d) {
+    modal.close();
     location.hash = 'failures';
     return;
   }

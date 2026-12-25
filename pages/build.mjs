@@ -1,19 +1,41 @@
-import {copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const source = 'internal/flow/console/';
-await mkdir('_site', {recursive: true});
-for (const name of ['dashboard.js', 'dashboard.css', 'mark.svg']) {
+await mkdir('_site', { recursive: true });
+for (const name of ['dashboard.js', 'dashboard.css', 'mark.svg', 'theme.js', 'workspace.css']) {
   await copyFile(source + name, '_site/' + name);
 }
-await copyFile('pages/demo.js', '_site/demo.js');
+for (const name of ['index.html', 'home.js', 'home.css', 'demo.js'])
+  await copyFile('pages/' + name, '_site/' + name);
 const html = (await readFile(source + 'index.html', 'utf8'))
   .replaceAll('="/', '="./')
-  .replace('<title>', `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  .replace(
+    '<title>',
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
     <script defer src="./demo.js"></script>
-    <title>Browser demo · `)
+    <title>Browser demo · `,
+  )
   .replaceAll('Connection settings', 'Reset simulation')
   .replace('data-icon="settings"', 'data-icon="refresh"')
-  .replace('<main class="wrap">', `<main class="wrap">
-      <p class="banner"><strong>Browser simulation</strong> · Orders stay in this tab. Reload to reset.
-        <a class="text" href="https://github.com/A3V1/Eventflow">View source ↗</a></p>`);
-await writeFile('_site/index.html', html);
+  .replaceAll('./developers#', './developers.html#')
+  .replace('Self-hosted', 'Browser demo')
+  .replace('href="#overview" id="home"', 'href="./" id="home"');
+await writeFile('_site/demo.html', html);
+
+for (const name of ['app.js', 'app.css']) await copyFile('internal/flow/developer/' + name, '_site/' + name);
+await copyFile('pages/developer-demo.js', '_site/developer-demo.js');
+const developer = (await readFile('internal/flow/developer/index.html', 'utf8'))
+  .replaceAll('href="/"', 'href="./demo.html"')
+  .replaceAll('/developers/app.', './app.')
+  .replaceAll('="/', '="./')
+  .replace(
+    '<title>',
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"><script defer src="./developer-demo.js"></script><title>`,
+  )
+  .replace(
+    /<p>Run requests.*?<\/p>/,
+    '<p>Browser sandbox ? Example keys only. No network requests. Reloading clears this playground. Subscribe to cart.created, send the example, then refresh deliveries.</p>',
+  )
+  .replace('<section class="auth">', '<section hidden>')
+  .replace('<option value="system">System events</option>', '');
+await writeFile('_site/developers.html', developer);
