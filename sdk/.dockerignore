@@ -1,0 +1,6 @@
+*
+!go.mod
+!client.go
+!examples/
+!examples/receiver/
+!examples/receiver/main.go

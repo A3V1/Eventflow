@@ -38,6 +38,9 @@ func RunAccounts(ctx context.Context, role, addr string, accounts []Account) err
 		if role == "publisher" || role == "all" {
 			group.Go(func() error { return s.Publish(ctx) })
 			group.Go(func() error { return s.Monitor(ctx) })
+			if len(s.Targets) > 0 {
+				group.Go(func() error { return s.webhooks(ctx) })
+			}
 		}
 		for worker := range Consumers {
 			if role == worker || role == "all" {

@@ -8,6 +8,7 @@ COPY migrations ./migrations
 RUN CGO_ENABLED=0 go build -trimpath -o /eventflow ./cmd/eventflow
 
 FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /eventflow /eventflow
 USER 65532:65532
 ENTRYPOINT ["/eventflow"]

@@ -87,12 +87,16 @@ services:
     environment:
       <<: *env
       TENANT_KEYS: ${TENANT_KEYS:-}
+      WEBHOOK_TARGETS: ${WEBHOOK_TARGETS:-}
       API_KEY: ${API_KEY:-local-demo}
       ADMIN_KEY: ${ADMIN_KEY:-local-admin}
       RATE_LIMIT: ${RATE_LIMIT:-200}
   publisher:
     <<: *service
     command: ["publisher"]
+    environment:
+      <<: *env
+      WEBHOOK_TARGETS: ${WEBHOOK_TARGETS:-}
   inventory:
     <<: *service
     command: ["inventory"]

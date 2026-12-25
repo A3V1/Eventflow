@@ -83,6 +83,10 @@ func run(ctx context.Context) error {
 	}
 	for _, a := range accounts {
 		s := a.Service
+		s.Targets, err = flow.WebhookTargets(os.Getenv("WEBHOOK_TARGETS"), s.Tenant)
+		if err != nil {
+			return err
+		}
 		s.Redis = cache
 		s.Brokers = brokers
 		if role == "topics" || role == "all" {

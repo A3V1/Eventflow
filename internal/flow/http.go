@@ -158,6 +158,7 @@ func (s *Service) view(prefix, field, sql string) http.HandlerFunc {
 }
 func (s *Service) api() *http.ServeMux {
 	m := http.NewServeMux()
+	s.developerAPI(m)
 	m.HandleFunc("GET /dashboard", s.query(dashboardView, false))
 	m.HandleFunc("GET /orders", s.listOrders)
 	m.HandleFunc("POST /orders", s.create)
@@ -216,6 +217,7 @@ func Handler(lifetime context.Context, accounts []Account) http.Handler {
 		return mux
 	}
 	serveConsole(mux)
+	serveDeveloper(mux)
 	var gs gateways
 	for _, a := range accounts {
 		gs = append(gs, &gateway{Account: a, api: a.Service.api(), limit: limiter{rate: a.Rate}, feed: orderFeed{join: make(chan chan []byte), leave: make(chan chan []byte)}})
@@ -240,6 +242,9 @@ func Handler(lifetime context.Context, accounts []Account) http.Handler {
 			slog.Info("request", "route", route, "status", w.status, "trace", id, "duration_ms", time.Since(started).Milliseconds())
 		}()
 		g := gs.authenticate([]byte(r.Header.Get("X-API-Key")))
+		if g == nil && route == "POST /events" {
+			g = gs.publisher(ctx, r.Header.Get("X-API-Key"))
+		}
 		if g == nil {
 			fail(w, 401, "unauthorized")
 			return

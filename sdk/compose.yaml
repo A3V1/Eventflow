@@ -1,0 +1,7 @@
+# Optional local receiver. Start it after creating the subscription.
+services:
+  receiver:
+    build: ./sdk
+    environment:
+      WEBHOOK_ADDR: ":8090"
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET to the subscription secret}

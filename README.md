@@ -4,6 +4,12 @@
 
 EventFlow is a Go backend for flash-sale orders and event ingestion. The gateway saves each order and its first event in PostgreSQL. Kafka workers reserve stock, simulate payment and record the outcome. Redis caches reads and shares a request limit across gateways.
 
+## Use EventFlow in your app
+
+Suppose your booking app needs to notify a customer and update a sales report. Publish one `ticket.booked` event and subscribe both services. If reporting is offline, EventFlow retries that delivery. You can replay it later without emailing the customer again. Receivers should deduplicate each delivery ID.
+
+Follow the [self-hosting walkthrough](SELF_HOSTING.md) to run the [developer console](http://127.0.0.1:8080/developers), issue a publisher key and verify a signed webhook with the [Go SDK](sdk/). These features run on the self-hosted backend. The public browser demo uses simulated orders.
+
 ## Try it in your browser
 
 The GitHub Pages demo simulates the workflow entirely in your tab. No signup or API keys are needed. Reload to reset the 100 units of stock.

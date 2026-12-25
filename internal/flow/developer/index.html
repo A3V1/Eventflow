@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EventFlow · Developer console</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/developers/app.css">
+<script defer src="/developers/app.js"></script></head>
+<body>
+<header><div><a href="/"><img src="/mark.svg" width="28" alt="">EventFlow</a><a href="/">Order dashboard ↗</a></div></header>
+<main>
+<h1>Developer console</h1>
+<p>Run requests against this gateway. Changes affect your project. Credentials stay in this tab until reload.</p>
+<section class="auth">
+<label>Project or publisher key<input id="api" type="password" autocomplete="off" placeholder="X-API-Key"></label>
+<label>Admin key<input id="admin" type="password" autocomplete="off" placeholder="X-Admin-Key"></label>
+<button id="refresh">Load project</button></section>
+<p id="notice" role="status">Enter both project keys to manage subscriptions and deliveries.</p>
+<section id="secret" hidden><strong>Copy this secret now. It is shown only once.</strong><pre></pre><button id="hide">Dismiss</button></section>
+<div class="grid">
+<section><h2>Publisher keys</h2><p>Issue a publish-only key. Revoking it blocks new submissions.</p>
+<code>POST /admin/keys</code>
+<label>Key name<input id="name" value="checkout" maxlength="100"></label><button id="issue">Create key</button>
+<div id="keys"></div></section>
+<section><h2>Subscriptions</h2><p>Route matching events to a configured target. Use * to match all types in one source.</p>
+<code>POST /admin/subscriptions</code>
+<label>Source<select id="source"><option value="app">Application events</option><option value="system">System events</option></select></label>
+<label>Event type<input id="type" value="cart.created"></label>
+<label>Destination<select id="target"></select></label>
+<button id="subscribe" disabled>Subscribe</button><div id="subscriptions"></div></section>
+<section><h2>Publish events</h2><p>Send 1–100 objects. Keep the same UUID for retries. A 202 response means accepted for processing.</p>
+<code>POST /events</code>
+<label>JSON body<textarea id="body" rows="11" spellcheck="false"></textarea></label>
+<button id="send">Send events</button> <button class="secondary" id="sample">New example</button></section>
+<section><h2>API response</h2><p>Read the last response or inspect an event with a project key.</p>
+<code>GET /events/{id}</code>
+<label>Event ID<input id="event"></label><button id="lookup">Look up event</button>
+<pre id="output">No request yet.</pre></section>
+</div>
+<section><h2>Webhook deliveries</h2><p>Latest 100 deliveries. Replay a failed delivery without resending to successful destinations.</p>
+<code>GET /admin/deliveries</code> <button id="reload" class="secondary">Refresh deliveries</button>
+<div id="deliveries"></div></section>
+</main></body></html>

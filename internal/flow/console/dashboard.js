@@ -76,6 +76,13 @@ let detailID = '',
   toastTimer,
   version = 0;
 const modal = $('modal');
+if (!window.eventFlowDemo) {
+  const developers = document.createElement('a');
+  developers.className = 'text';
+  developers.href = '/developers';
+  developers.textContent = 'Developer console';
+  $('refresh').before(developers);
+}
 function toast(text) {
   $('toast').textContent = text;
   $('toast').hidden = false;
