@@ -93,7 +93,7 @@ func (l *limiter) allow(ctx context.Context, s *Service) bool {
 		var n int
 		err := s.cache.run(ctx, func() error {
 			var err error
-			n, err = bucket.Run(ctx, s.Redis, []string{"eventflow:quota"}, time.Now().UnixMilli(), l.rate).Int()
+			n, err = bucket.Run(ctx, s.Redis, []string{s.scope("eventflow:quota")}, time.Now().UnixMilli(), l.rate).Int()
 			return err
 		})
 		if err == nil {
@@ -117,11 +117,15 @@ func (l *limiter) allow(ctx context.Context, s *Service) bool {
 
 func (s *Service) invalidate(ctx context.Context, keys ...string) {
 	if s.Redis != nil {
+		for i := range keys {
+			keys[i] = s.scope(keys[i])
+		}
 		s.cache.run(ctx, func() error { return s.Redis.Del(ctx, keys...).Err() })
 	}
 }
 
 func (s *Service) cached(ctx context.Context, key string, bypass bool, query, id string) (json.RawMessage, error) {
+	key = s.scope(key)
 	var data []byte
 	if s.Redis != nil && !bypass {
 		err := s.cache.run(ctx, func() error {

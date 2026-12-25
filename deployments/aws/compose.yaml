@@ -1,0 +1,51 @@
+# Merge with the root compose.yaml. One locally built image runs every role.
+x-database: &database
+  DATABASE_URL: postgres://eventflow:${DB_PASSWORD:?set DB_PASSWORD}@db/eventflow?sslmode=disable&pool_max_conns=10
+
+x-job: &job
+  image: eventflow:aws
+  build: ./image
+  environment: *database
+
+x-service: &service
+  <<: *job
+  restart: unless-stopped
+
+services:
+  db:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+  redis:
+    restart: unless-stopped
+  kafka:
+    restart: unless-stopped
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      KAFKA_LOG_RETENTION_HOURS: "24"
+  migrate: *job
+  topics: *job
+  gateway:
+    <<: *service
+    environment:
+      <<: *database
+      API_KEY: ${API_KEY:?set API_KEY}
+      ADMIN_KEY: ${ADMIN_KEY:?set ADMIN_KEY}
+  publisher: *service
+  inventory: *service
+  payment: *service
+  order: *service
+  notification: *service
+  ingestion: *service
+  jaeger:
+    restart: unless-stopped
+    environment:
+      MEMORY_MAX_TRACES: "5000"
+  prometheus:
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.size=1GB"]
+  grafana:
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD}

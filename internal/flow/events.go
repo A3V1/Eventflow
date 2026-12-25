@@ -16,6 +16,7 @@ import (
 )
 
 type Service struct {
+	Tenant  string
 	DB      *pgxpool.Pool
 	Redis   *redis.Client
 	Brokers []string

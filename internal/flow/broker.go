@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +35,11 @@ func Topics() []string {
 // Provision creates the local single-broker topology. Existing topics keep
 // their configured partition count and replication factor.
 func Provision(ctx context.Context, brokers []string) error {
+	return (&Service{Brokers: brokers}).Provision(ctx)
+}
+
+func (s *Service) Provision(ctx context.Context) error {
+	brokers := s.Brokers
 	client, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
 		return err
@@ -44,7 +50,7 @@ func Provision(ctx context.Context, brokers []string) error {
 	req := kmsg.NewPtrCreateTopicsRequest()
 	req.TimeoutMillis = 30000
 	for _, topic := range Topics() {
-		req.Topics = append(req.Topics, kmsg.CreateTopicsRequestTopic{Topic: topic, NumPartitions: 4, ReplicationFactor: 1})
+		req.Topics = append(req.Topics, kmsg.CreateTopicsRequestTopic{Topic: s.scope(topic), NumPartitions: 4, ReplicationFactor: 1})
 	}
 	resp, err := req.RequestWith(ctx, client)
 	if err != nil {
@@ -129,6 +135,7 @@ func (s *Service) publishBatch(ctx context.Context, client *kgo.Client) (int, er
 			if err = rows.Scan(&id, &r.Topic, &key, &r.Value, &parent); err != nil {
 				return err
 			}
+			r.Topic = s.scope(r.Topic)
 			r.Key = []byte(key)
 			// A batch can contain unrelated orders. Keep each record on its own trace.
 			source := propagationFormat.Extract(ctx, propagation.MapCarrier{"traceparent": parent})
@@ -168,8 +175,8 @@ func (s *Service) Consume(ctx context.Context, role string) error {
 		return fmt.Errorf("unknown worker %q", role)
 	}
 	for ctx.Err() == nil {
-		client, err := s.brokerClient(kgo.ConsumerGroup(consumerGroup(role)),
-			kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
+		client, err := s.brokerClient(kgo.ConsumerGroup(s.scope(consumerGroup(role))),
+			kgo.ConsumeTopics(s.scope(topic)), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
 			kgo.SessionTimeout(12*time.Second), kgo.HeartbeatInterval(3*time.Second))
 		if err != nil {
 			return err
@@ -268,7 +275,7 @@ func (s *Service) deliverBatch(ctx context.Context, role string, records []*kgo.
 		defer span.End()
 		batch[i] = delivery{body: r.Value, parent: traceParent(child)}
 	}
-	err := s.apply(op, records[0].Topic, batch)
+	err := s.apply(op, strings.TrimPrefix(records[0].Topic, s.scope("")), batch)
 	if err == nil {
 		activity.WithLabelValues(role, "handled").Add(float64(len(batch)))
 	}
@@ -288,7 +295,7 @@ func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error
 			}
 		}
 		op, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err = s.apply(op, r.Topic, batch)
+		err = s.apply(op, strings.TrimPrefix(r.Topic, s.scope("")), batch)
 		cancel()
 		if err == nil {
 			activity.WithLabelValues(role, "handled").Inc()
@@ -312,6 +319,7 @@ func (s *Service) deliver(ctx context.Context, role string, r *kgo.Record) error
 }
 
 func (s *Service) quarantine(ctx context.Context, r *kgo.Record, cause error) error {
+	topic := strings.TrimPrefix(r.Topic, s.scope(""))
 	var e Event
 	_ = json.Unmarshal(r.Value, &e)
 	var candidate *string
@@ -323,7 +331,7 @@ func (s *Service) quarantine(ctx context.Context, r *kgo.Record, cause error) er
 		id := uuid.NewString()
 		// Only attach a replayable ID to a matching, trusted envelope.
 		var original []byte
-		err := tx.QueryRow(ctx, "SELECT envelope FROM events.history WHERE id=$1 AND topic=$2", candidate, r.Topic).Scan(&original)
+		err := tx.QueryRow(ctx, "SELECT envelope FROM events.history WHERE id=$1 AND topic=$2", candidate, topic).Scan(&original)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -331,7 +339,7 @@ func (s *Service) quarantine(ctx context.Context, r *kgo.Record, cause error) er
 			candidate = nil
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO events.failures(id,event_id,topic,source,payload,message,attempts)
-   VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(source) DO NOTHING`, id, candidate, r.Topic, source, append([]byte{}, r.Value...), cause.Error(), attempts)
+   VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(source) DO NOTHING`, id, candidate, topic, source, append([]byte{}, r.Value...), cause.Error(), attempts)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}

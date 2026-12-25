@@ -2,10 +2,8 @@ package flow
 
 import (
 	"context"
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -26,7 +24,7 @@ func (s *Service) publishChanges(ctx context.Context) error {
 		case <-tick.C:
 			if s.changed.Swap(false) {
 				s.cache.run(ctx, func() error {
-					return s.Redis.Publish(ctx, changeChannel, "changed").Err()
+					return s.Redis.Publish(ctx, s.scope(changeChannel), "changed").Err()
 				})
 			}
 		}
@@ -35,12 +33,10 @@ func (s *Service) publishChanges(ctx context.Context) error {
 
 // Keep long-lived sockets out of the gateway's short-lived HTTP request pool.
 // The browser sends its API key as the first text message, never in the URL.
-func (s *Service) liveOrders(ctx context.Context, key string, quota *limiter) http.HandlerFunc {
+func (gs gateways) liveOrders(ctx context.Context) http.HandlerFunc {
 	slots := make(chan struct{}, 64)
-	feed := orderFeed{join: make(chan chan []byte), leave: make(chan chan []byte)}
-	var start sync.Once
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.Redis == nil || s.DB == nil || ctx.Err() != nil {
+		if gs[0].Service.Redis == nil || gs[0].Service.DB == nil || ctx.Err() != nil {
 			fail(w, 503, "live updates unavailable")
 			return
 		}
@@ -63,15 +59,17 @@ func (s *Service) liveOrders(ctx context.Context, key string, quota *limiter) ht
 		if err != nil {
 			return
 		}
-		if kind != websocket.MessageText || subtle.ConstantTimeCompare(input, []byte(key)) != 1 {
+		g := gs.authenticate(input)
+		if kind != websocket.MessageText || g == nil {
 			conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 			return
 		}
-		if !quota.allow(ctx, s) {
-			conn.Close(websocket.StatusTryAgainLater, "rate limit exceeded")
+		if status, msg := g.admit(ctx); status != 0 {
+			conn.Close(websocket.StatusTryAgainLater, msg)
 			return
 		}
-		start.Do(func() { go feed.run(ctx, s) })
+		feed := &g.feed
+		g.start.Do(func() { go feed.run(ctx, g.Service) })
 		client := conn.CloseRead(ctx)
 		messages := make(chan []byte, 1)
 		select {
@@ -144,7 +142,7 @@ func (f *orderFeed) session(ctx context.Context, s *Service, first chan []byte) 
 			close(ch)
 		}
 	}()
-	sub := s.Redis.Subscribe(ctx, changeChannel)
+	sub := s.Redis.Subscribe(ctx, s.scope(changeChannel))
 	defer sub.Close()
 	if _, err := sub.ReceiveTimeout(ctx, 2*time.Second); err != nil {
 		return

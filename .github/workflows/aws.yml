@@ -1,0 +1,56 @@
+name: AWS demo package
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aws.yml'
+      - 'deployments/aws/**'
+      - 'scripts/aws.ps1'
+      - 'compose.yaml'
+      - 'monitoring/**'
+  pull_request:
+    paths:
+      - '.github/workflows/aws.yml'
+      - 'deployments/aws/**'
+      - 'scripts/aws.ps1'
+      - 'compose.yaml'
+      - 'monitoring/**'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Validate infrastructure without AWS credentials
+        run: |
+          pipx run cfn-lint deployments/aws/stack.yaml
+          bash -n deployments/aws/install.sh
+          bash -n deployments/aws/start.sh
+      - name: Build Linux release
+        shell: pwsh
+        run: ./scripts/aws.ps1 -Action Package
+      - name: Exercise the extracted release on the runner
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          tar -xzf artifacts/aws/eventflow.tar.gz -C "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          test ! -e .env
+          bash deployments/aws/start.sh
+          test "$(stat -c %a .env)" = 600
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-API-Key: local-demo' http://127.0.0.1:8080/dashboard)" = 401
+          set -a
+          source .env
+          set +a
+          pwsh -File "$GITHUB_WORKSPACE/scripts/smoke.ps1"
+      - if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/release/.env"; then
+            cd "$RUNNER_TEMP/release"
+            docker compose -p eventflow-aws -f compose.yaml -f deployments/aws/compose.yaml down -v
+          fi

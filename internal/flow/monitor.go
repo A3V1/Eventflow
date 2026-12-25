@@ -30,9 +30,13 @@ func (s *Service) Monitor(ctx context.Context) error {
 	failures := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_open_failures", Help: "Unresolved failed deliveries."})
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eventflow_consumer_lag", Help: "Kafka offsets remaining per group and partition."}, []string{"group", "topic", "partition"})
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eventflow_monitor_up", Help: "Whether the last collection from this source succeeded."}, []string{"source"})
+	registry := prometheus.DefaultRegisterer
+	if s.Tenant != "" {
+		registry = prometheus.WrapRegistererWith(prometheus.Labels{"tenant": s.Tenant}, registry)
+	}
 	for _, metric := range []prometheus.Collector{pending, oldest, failures, lag, up} {
-		prometheus.MustRegister(metric)
-		defer prometheus.Unregister(metric)
+		registry.MustRegister(metric)
+		defer registry.Unregister(metric)
 	}
 
 	ticker := time.NewTicker(5 * time.Second)
@@ -54,7 +58,7 @@ func (s *Service) Monitor(ctx context.Context) error {
 		reportCollection(ctx, up, "postgres", err)
 
 		kafkaCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		samples, err := readLag(kafkaCtx, admin)
+		samples, err := s.readLag(kafkaCtx, admin)
 		cancel()
 		if err != nil {
 			lag.Reset() // A failed read must not look like a drained queue.
@@ -90,9 +94,12 @@ type lagSample struct {
 }
 
 func readLag(ctx context.Context, admin *kadm.Client) ([]lagSample, error) {
+	return (&Service{}).readLag(ctx, admin)
+}
+func (s *Service) readLag(ctx context.Context, admin *kadm.Client) ([]lagSample, error) {
 	topics := make([]string, 0, len(Consumers))
 	for _, topic := range Consumers {
-		topics = append(topics, topic)
+		topics = append(topics, s.scope(topic))
 	}
 	starts, err := admin.ListStartOffsets(ctx, topics...)
 	if err != nil {
@@ -111,7 +118,8 @@ func readLag(ctx context.Context, admin *kadm.Client) ([]lagSample, error) {
 
 	var samples []lagSample
 	for role, topic := range Consumers {
-		group := consumerGroup(role)
+		topic = s.scope(topic)
+		group := s.scope(consumerGroup(role))
 		commits, err := admin.FetchOffsets(ctx, group)
 		if err != nil && !errors.Is(err, kerr.GroupIDNotFound) {
 			return nil, err

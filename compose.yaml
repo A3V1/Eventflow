@@ -1,4 +1,5 @@
 x-env: &env
+  TENANT_IDS: ${TENANT_IDS:-}
   DATABASE_URL: postgres://eventflow:local@db/eventflow?sslmode=disable&pool_max_conns=10
   KAFKA_BROKERS: kafka:9092
   REDIS_ADDR: redis:6379
@@ -85,6 +86,7 @@ services:
     ports: ["127.0.0.1:8080:8080"]
     environment:
       <<: *env
+      TENANT_KEYS: ${TENANT_KEYS:-}
       API_KEY: ${API_KEY:-local-demo}
       ADMIN_KEY: ${ADMIN_KEY:-local-admin}
       RATE_LIMIT: ${RATE_LIMIT:-200}

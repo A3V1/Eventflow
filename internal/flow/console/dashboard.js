@@ -95,9 +95,10 @@ function report(e) {
     $('error').hidden = false;
   } else toast(e.message);
 }
-async function api(path, body, idempotency) {
-  const headers = { 'X-API-Key': key, 'Cache-Control': 'no-cache' };
-  if (path.startsWith('/admin/')) headers['X-Admin-Key'] = admin;
+async function api(path, body, idempotency, credentials = { key, admin }) {
+  if (window.eventFlowDemo) return window.eventFlowDemo(path, body, idempotency);
+  const headers = { 'X-API-Key': credentials.key, 'Cache-Control': 'no-cache' };
+  if (path.startsWith('/admin/')) headers['X-Admin-Key'] = credentials.admin;
   if (idempotency) headers['Idempotency-Key'] = idempotency;
   if (body) headers['Content-Type'] = 'application/json';
   const res = await fetch(path, {
@@ -112,7 +113,7 @@ async function api(path, body, idempotency) {
       {
         401: 'Check your API key in connection settings.',
         403: 'An admin key is required. Open connection settings.',
-        429: 'Too many requests. Wait a moment and retry.',
+        429: data.error === 'daily quota exceeded' ? 'Daily quota reached. Resets at midnight UTC.' : 'Too many requests. Wait a moment and retry.',
       }[res.status] || data.error;
     throw Object.assign(new Error(message), { status: res.status });
   }
@@ -129,6 +130,11 @@ async function post(path, body, requestKey) {
   }
 }
 function statusLink(online, text) {
+  if (window.eventFlowDemo) {
+    $('connection').textContent = 'Simulation';
+    streamStatus();
+    return;
+  }
   const indicator = $('connection');
   indicator.classList.toggle('online', online && live);
   indicator.classList.toggle('polling', online && !live);
@@ -468,6 +474,7 @@ function navigate() {
   sync();
 }
 function settings() {
+  if (batch?.busy) return toast('Wait for the simulation to finish before switching accounts.');
   show(
     'Connection settings',
     `<form id="credentials"><label>API key<input name="key" required type="password" autocomplete="off"></label>
@@ -480,23 +487,39 @@ function settings() {
   form.elements.admin.value = admin;
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const old = [key, admin];
-    version++;
-    key = form.elements.key.value;
-    admin = form.elements.admin.value;
+    const next = { key: form.elements.key.value, admin: form.elements.admin.value };
+    form.querySelector('button').disabled = true;
     try {
-      await api('/dashboard');
-      if (admin) await api('/admin/failures');
+      const data = await api('/dashboard', null, null, next);
+      if (next.admin) await api('/admin/failures', null, null, next);
+      if (!form.isConnected || !modal.open || batch?.busy) return;
       disconnect();
-      connect();
+      if (key !== next.key) {
+        batch = null;
+        drawBatch();
+        try { sessionStorage.removeItem('eventflow.sale'); } catch {}
+        $('search').value = $('filter').value = '';
+        summary = data;
+        setStats(data);
+        latest = null;
+        history = [];
+        watched = false;
+        render('rows', '');
+        render('feed', '');
+        graph();
+      }
+      failed = [];
+      render('failedRows', '');
+      ({ key, admin } = next);
       modal.close();
+      navigate();
+      connect();
       toast('Connected to EventFlow');
     } catch (err) {
-      [key, admin] = old;
-      report(err);
+      if (form.isConnected) report(err);
+    } finally {
+      form.querySelector('button').disabled = false;
     }
-    version++;
-    sync();
   };
 }
 function newOrder(initial = 'approve') {
@@ -595,7 +618,7 @@ async function raw(id) {
 }
 let batch = null;
 function remember() {
-  if (!batch) return;
+  if (window.eventFlowDemo || !batch) return;
   try {
     sessionStorage.setItem('eventflow.sale', JSON.stringify({ id: batch.id, n: batch.n }));
   } catch {}
@@ -761,7 +784,7 @@ document.addEventListener('click', async (e) => {
       break;
   }
 });
-$('settings').onclick = settings;
+$('settings').onclick = window.eventFlowDemo ? () => location.reload() : settings;
 $('close').onclick = () => modal.close();
 modal.onclose = () => {
   detailID = '';
@@ -796,7 +819,7 @@ $('next').onclick = () => {
   sync();
 };
 try {
-  const stored = JSON.parse(sessionStorage.getItem('eventflow.sale'));
+  const stored = !window.eventFlowDemo && JSON.parse(sessionStorage.getItem('eventflow.sale'));
   if (
     stored &&
     /^[a-f0-9-]{36}$/.test(stored.id) &&
@@ -821,6 +844,7 @@ function disconnect() {
   old?.close();
 }
 function connect() {
+  if (window.eventFlowDemo) return;
   if (document.hidden || socket || Date.now() < retryAt || !window.WebSocket) return;
   const url = new URL('/ws/orders', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';

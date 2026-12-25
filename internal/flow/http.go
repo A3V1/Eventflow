@@ -192,32 +192,41 @@ func (w *recorded) WriteHeader(code int) { w.status = code; w.ResponseWriter.Wri
 // Handler uses the service lifetime for upgraded connections, which are outside
 // net/http's request deadlines and shutdown tracking.
 func (s *Service) Handler(lifetime context.Context, apiKey, adminKey string, rate int) http.Handler {
+	return Handler(lifetime, []Account{{Service: s, Key: apiKey, Admin: adminKey, Rate: rate}})
+}
+
+func Handler(lifetime context.Context, accounts []Account) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, "ok") })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		var ok bool
-		err := s.DB.QueryRow(ctx, "SELECT to_regclass('events.outbox') IS NOT NULL").Scan(&ok)
-		if err != nil || !ok {
-			fail(w, 503, "database not ready")
-			return
+		for _, account := range accounts {
+			var ok bool
+			err := account.Service.DB.QueryRow(ctx, "SELECT to_regclass('events.outbox') IS NOT NULL").Scan(&ok)
+			if err != nil || !ok {
+				fail(w, 503, "database not ready")
+				return
+			}
 		}
 		respond(w, 200, "ready")
 	})
-	if apiKey == "" {
+	if accounts[0].Key == "" {
 		return mux
 	}
 	serveConsole(mux)
-	api := s.api()
-	l := limiter{rate: rate}
-	mux.HandleFunc("GET /ws/orders", s.liveOrders(lifetime, apiKey, &l))
+	var gs gateways
+	for _, a := range accounts {
+		gs = append(gs, &gateway{Account: a, api: a.Service.api(), limit: limiter{rate: a.Rate}, feed: orderFeed{join: make(chan chan []byte), leave: make(chan chan []byte)}})
+	}
+	mux.HandleFunc("GET /ws/orders", gs.liveOrders(lifetime))
 	slots := make(chan struct{}, 128)
 	mux.HandleFunc("/", func(out http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		w := &recorded{out, 200}
-		_, route := api.Handler(r)
+		_, route := gs[0].api.Handler(r)
+		w.Header().Set("Cache-Control", "private, no-store")
 		parent := propagationFormat.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		defer cancel()
@@ -230,11 +239,12 @@ func (s *Service) Handler(lifetime context.Context, apiKey, adminKey string, rat
 			requests.WithLabelValues(route, strconv.Itoa(w.status)).Observe(time.Since(started).Seconds())
 			slog.Info("request", "route", route, "status", w.status, "trace", id, "duration_ms", time.Since(started).Milliseconds())
 		}()
-		if subtle.ConstantTimeCompare([]byte(apiKey), []byte(r.Header.Get("X-API-Key"))) != 1 {
+		g := gs.authenticate([]byte(r.Header.Get("X-API-Key")))
+		if g == nil {
 			fail(w, 401, "unauthorized")
 			return
 		}
-		if strings.Contains(route, " /admin/") && (adminKey == "" || subtle.ConstantTimeCompare([]byte(adminKey), []byte(r.Header.Get("X-Admin-Key"))) != 1) {
+		if strings.Contains(route, " /admin/") && (g.Admin == "" || subtle.ConstantTimeCompare([]byte(g.Admin), []byte(r.Header.Get("X-Admin-Key"))) != 1) {
 			fail(w, 403, "admin key required")
 			return
 		}
@@ -245,15 +255,17 @@ func (s *Service) Handler(lifetime context.Context, apiKey, adminKey string, rat
 			fail(w, 503, "gateway busy")
 			return
 		}
-		if !l.allow(ctx, s) {
-			w.Header().Set("Retry-After", "1")
-			fail(w, 429, "rate limit exceeded")
+		if status, msg := g.admit(ctx); status != 0 {
+			if msg == "rate limit exceeded" {
+				w.Header().Set("Retry-After", "1")
+			}
+			fail(w, status, msg)
 			return
 		}
-		api.ServeHTTP(w, r.WithContext(ctx))
+		g.api.ServeHTTP(w, r.WithContext(ctx))
 		// All accepted mutations have committed by the time their handler returns.
 		if r.Method == http.MethodPost && w.status == http.StatusAccepted {
-			s.changed.Store(true)
+			g.Service.changed.Store(true)
 		}
 	})
 	return mux
