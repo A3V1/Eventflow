@@ -1,8 +1,29 @@
 # EventFlow
 
+[MIT license](LICENSE) · [Release notes](RELEASE.md) · [Benchmark results](benchmarks/RESULTS.md)
+
 [**Try the interactive demo**](https://a3v1.github.io/Eventflow/) · [Run locally](#run-locally) · [Multi-tenancy](#run-two-tenants-locally) · [AWS guide](deployments/aws/README.md)
 
 EventFlow is a Go backend for flash-sale orders and event ingestion. The gateway saves each order and its first event in PostgreSQL. Kafka workers reserve stock, simulate payment and record the outcome. Redis caches reads and shares a request limit across gateways.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A[Application] -->|HTTP| G[Go gateway]
+    G -->|Save order or event| P[(PostgreSQL)]
+    P -->|Outbox| R[Publisher]
+    R --> K[Kafka]
+    K --> W[Workers]
+    W -->|Receipt and effects| P
+    P -->|Matching deliveries| R
+    R -->|Signed POST| D[Webhook receivers]
+    W -->|Change signal| C[(Redis)]
+    C --> G
+    G -->|WebSocket| U[Dashboard]
+```
+
+The gateway acknowledges a saved request before the workers finish. Follow [one checkout and its failure paths](ARCHITECTURE.md) or review the [design decisions](ARCHITECTURE.md#decisions).
 
 ## Use EventFlow in your app
 
@@ -87,5 +108,7 @@ Connect to `ws://127.0.0.1:8080/ws/orders` and send the API key as the first tex
 After commits, each process sends a change signal through Redis Pub/Sub. A gateway with viewers reads one PostgreSQL snapshot for all of them, at most four times a second. It refreshes every 15 seconds even when idle to recover from missed signals. A burst can skip intermediate states. Use `GET /orders/{id}/events` with `X-API-Key` for the full timeline. The gateway exposes `eventflow_live_clients` and `eventflow_live_snapshots_total` at `/metrics`.
 
 ## Load and recovery tests
+
+In a [recorded Windows benchmark](benchmarks/RESULTS.md), all four 8,192-buyer flash sales finished with 4,096 confirmations, 4,096 sold-out cancellations and zero remaining stock. See [database recovery and retention](OPERATIONS.md) for a separate backup drill.
 
 With the demo stopped, ports 8080 and 55440 free, and Docker Compose, Go 1.26+, k6 v1.3.0 and PowerShell 7 installed, run `pwsh -NoProfile -File ./scripts/benchmark.ps1 -Stress -Recovery`. This creates a disposable stack, tests up to 2,048 concurrent checkouts and restarts one component at a time. Inspect `results/<run-id>/summary.csv` and the per-sale JSON audits. Use either switch alone for a shorter run.

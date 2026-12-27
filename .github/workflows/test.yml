@@ -38,6 +38,11 @@ jobs:
       - name: Check Grafana queries, metrics and distributed tracing
         shell: pwsh
         run: ./scripts/check-monitoring.ps1
+      - name: Restore the demo database into an isolated database
+        run: |
+          snapshot=$(sh scripts/recovery.sh backup)
+          sh scripts/recovery.sh verify "$snapshot"
+          sh scripts/recovery.sh retention
       - if: failure()
         run: docker compose logs --tail 100
       - if: always()
