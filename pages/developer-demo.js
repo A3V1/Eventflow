@@ -3,13 +3,52 @@
   const store = { targets: ['Email', 'Analytics (fails once)'], keys: [], subscriptions: [], deliveries: [] };
   const events = new Map();
   const id = () => crypto.randomUUID();
+  // Preserve the original failed outcome when a visitor replays a delivery.
+  const hours = new Map();
+  const hourMS = 3600000;
+  const bucket = (time) => Math.floor(time / hourMS) * hourMS;
+  function emptyHour(time) {
+    return {
+      bucket: new Date(time).toISOString(),
+      delivered: 0,
+      failed: 0,
+      retries: 0,
+      timed: 0,
+      duration_us: 0,
+    };
+  }
+  function record(time, status, ms) {
+    const since = bucket(time);
+    const summary = hours.get(since) || emptyHour(since);
+    summary[status]++;
+    summary.timed++;
+    summary.duration_us += ms * 1000;
+    hours.set(since, summary);
+  }
+  function health() {
+    const now = bucket(Date.now());
+    return {
+      queue: {
+        failed: store.deliveries.filter((d) => d.status === 'failed' && !d.subscription?.disabled_at).length,
+        pending: 0,
+        overdue_seconds: 0,
+      },
+      hours: Array.from({ length: 24 }, (_, i) => {
+        const since = now - (23 - i) * hourMS;
+        return hours.get(since) || emptyHour(since);
+      }),
+    };
+  }
   // Optional history for testing pagination without sending 120 examples.
   window.seedHistory = () => {
     const start = Date.now() - 60000;
     for (let i = 0; i < 120; i++) {
       const event = { id: id(), type: 'cart.created', entity_id: 'sample-' + i, data: { items: 1 } };
       events.set(event.id, event);
-      const row = { event_id: event.id, created_at: new Date(start - i * 60000).toISOString(), attempts: 1 };
+      const time = start - Math.floor(21 * hourMS * (i / 120) ** 1.35);
+      const row = { event_id: event.id, created_at: new Date(time).toISOString(), attempts: 1 };
+      record(time, 'delivered', 45 + ((i * 13) % 80));
+      if (i === 119) record(time, 'failed', 420);
       store.deliveries.push({
         ...row,
         id: id(),
@@ -40,6 +79,7 @@
     return { ok: true, status: 200, headers, json: async () => data };
   }
   function run(path, method, body) {
+    if (path === '/admin/webhooks/health') return health();
     const [, area, resource, key] = path.split('/');
     if (area === 'events') {
       if (method === 'GET') {
@@ -66,6 +106,7 @@
         for (const sub of store.subscriptions) {
           if (sub.disabled_at || sub.source !== 'app' || !['*', event.type].includes(sub.type)) continue;
           const failed = sub.target === store.targets[1];
+          record(Date.now(), failed ? 'failed' : 'delivered', failed ? 310 : 72);
           store.deliveries.unshift({
             id: id(),
             created_at: new Date().toISOString(),
@@ -86,7 +127,10 @@
       const item = list.find((x) => x.id === key);
       if (method === 'DELETE')
         item[resource === 'keys' ? 'revoked_at' : 'disabled_at'] = new Date().toISOString();
-      else Object.assign(item, { status: 'delivered', attempts: item.attempts + 1, last_result: 'HTTP 200' });
+      else {
+        record(Date.now(), 'delivered', 86);
+        Object.assign(item, { status: 'delivered', attempts: item.attempts + 1, last_result: 'HTTP 200' });
+      }
       return item;
     }
     if (!(body.name || body.type)?.trim()) throw Error('Please enter a name or event type.');

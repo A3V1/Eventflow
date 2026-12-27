@@ -118,6 +118,7 @@ func (s *Service) developerAPI(m *http.ServeMux) {
  WHERE subscription_id IN (SELECT id FROM disabled) AND status IN ('pending','sending'))
  SELECT id FROM disabled`))
 	m.HandleFunc("GET /admin/deliveries", s.listDeliveries)
+	m.HandleFunc("GET /admin/webhooks/health", s.query(webhookHealth, false))
 	m.HandleFunc("POST /admin/deliveries/{id}/replay", s.updateResource(`UPDATE events.deliveries d SET status='pending',attempts=0,replays=replays+1,due_at=now(),updated_at=now()
  WHERE d.id=$1 AND status='failed' AND EXISTS(SELECT FROM events.subscriptions WHERE id=d.subscription_id AND disabled_at IS NULL)`))
 }

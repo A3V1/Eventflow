@@ -50,6 +50,13 @@ function dismiss() {
 $('hide').onclick = dismiss;
 function clear() {
   generation++;
+  healthVersion++;
+  healthLoaded = false;
+  $('healthData').hidden = true;
+  $('healthChart').replaceChildren();
+  $('healthWindow').textContent = 'Hourly outcomes across all destinations';
+  $('healthMessage').hidden = false;
+  $('healthMessage').textContent = 'Load the project to monitor its webhooks.';
   dismiss();
   historyVersion++;
   cursors = [''];
@@ -110,7 +117,7 @@ async function list(resource) {
       action(button, async () => {
         await request(path + '/' + item.id, 'DELETE');
         await list(resource);
-        if (resource === 'subscriptions') await loadHistory();
+        if (resource === 'subscriptions') await Promise.all([loadHistory(), loadHealth()]);
       });
       row.append(button);
     }
@@ -124,8 +131,8 @@ action('refresh', async () => {
   $('subscribe').disabled = !names.length;
   for (const resource of ['keys', 'subscriptions']) await list(resource);
   notice('Project loaded.');
-  await loadHistory();
-  if (location.hash === '#history') $('history').scrollIntoView();
+  await Promise.all([loadHistory(), loadHealth()]);
+  if (location.hash === '#history' || location.hash === '#health') $(location.hash.slice(1)).scrollIntoView();
 });
 action('issue', async () => {
   await request('/admin/keys', 'POST', { name: $('name').value });
@@ -143,11 +150,112 @@ action('send', async () => {
   const events = JSON.parse($('body').value);
   await request('/events', 'POST', events);
   $('event').value = events[0].id;
+  if (window.demoRequest) await loadHealth();
 });
 action('lookup', () => {
   if (!/^[0-9a-f-]{36}$/.test($('event').value)) throw Error('Enter an event UUID');
   return request('/events/' + $('event').value);
 });
+
+let healthVersion = 0;
+let healthLoaded = false;
+
+async function loadHealth() {
+  const version = ++healthVersion;
+  try {
+    const { data } = await exchange('/admin/webhooks/health');
+    if (version !== healthVersion) return;
+    renderHealth(data);
+    healthLoaded = true;
+    $('healthData').hidden = false;
+    $('healthMessage').hidden = true;
+    $('healthWindow').textContent =
+      (window.demoRequest ? 'Simulated · ' : '') +
+      '24 hours · Updated ' +
+      new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  } catch (error) {
+    if (version !== healthVersion) return;
+    $('healthData').hidden = true;
+    $('healthMessage').hidden = false;
+    $('healthMessage').textContent = 'Health unavailable. ' + error.message;
+  }
+}
+
+function renderHealth({ queue, hours }) {
+  const sum = (key) => hours.reduce((total, h) => total + h[key], 0);
+  const delivered = sum('delivered'),
+    failed = sum('failed'),
+    timed = sum('timed');
+  const completed = delivered + failed;
+  $('healthRate').textContent = completed ? ((100 * delivered) / completed).toFixed(1) + '%' : '—';
+  $('healthOutcomes').textContent = delivered + ' delivered · ' + failed + ' failed';
+  $('healthLatency').textContent = timed ? (sum('duration_us') / 1000 / timed).toFixed(1) + ' ms' : '—';
+  $('healthSamples').textContent = timed + (timed === 1 ? ' HTTP attempt' : ' HTTP attempts');
+  $('healthRetries').textContent = sum('retries');
+  $('healthPending').textContent = queue.pending;
+  $('healthDue').textContent = queue.overdue_seconds
+    ? 'Oldest ' + queue.overdue_seconds + 's overdue'
+    : 'None overdue';
+  const problems = [];
+  if (queue.failed)
+    problems.push(queue.failed + (queue.failed === 1 ? ' delivery needs replay' : ' deliveries need replay'));
+  if (queue.overdue_seconds > 30) problems.push('Queue overdue by ' + queue.overdue_seconds + 's');
+  $('healthBanner').classList.toggle('attention', Boolean(problems.length));
+  $('healthSummary').textContent =
+    problems.join(' · ') ||
+    (completed || queue.pending ? 'No open failures or stalled deliveries' : 'No recent webhook activity');
+  $('inspectFailures').hidden = !queue.failed;
+  const peak = Math.max(1, ...hours.map((h) => h.delivered + h.failed + h.retries));
+  const label = (h) =>
+    new Date(h.bucket).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  $('healthStart').textContent = label(hours[0]);
+  $('healthDetail').textContent = 'Select an hour for details';
+  const svgNS = 'http://www.w3.org/2000/svg';
+  $('healthChart').replaceChildren(
+    ...hours.map((h) => {
+      const bar = document.createElement('button');
+      const detail =
+        label(h) + ' · ' + h.delivered + ' delivered · ' + h.failed + ' failed · ' + h.retries + ' retries';
+      bar.setAttribute('aria-label', detail);
+      bar.onpointerenter = bar.onfocus = bar.onclick = () => ($('healthDetail').textContent = detail);
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', '0 0 20 104');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      let y = 104;
+      for (const key of ['delivered', 'failed', 'retries']) {
+        if (!h[key]) continue;
+        const height = Math.max(2, (100 * h[key]) / peak);
+        y -= height;
+        const rect = document.createElementNS(svgNS, 'rect');
+        rect.setAttribute('width', '20');
+        rect.setAttribute('y', y);
+        rect.setAttribute('height', height);
+        rect.classList.add(key);
+        svg.append(rect);
+      }
+      bar.append(svg);
+      return bar;
+    }),
+  );
+}
+
+$('refreshHealth').onclick = loadHealth;
+$('inspectFailures').onclick = () => {
+  $('filters').reset();
+  $('deliveryStatus').value = 'failed';
+  $('history').scrollIntoView();
+  loadHistory();
+};
+setInterval(() => {
+  if (!healthLoaded || document.hidden || window.demoRequest) return;
+  const bounds = $('health').getBoundingClientRect();
+  if (bounds.bottom > 0 && bounds.top < innerHeight) loadHealth();
+}, 30000);
 
 let historyVersion = 0;
 let cursors = [''];
@@ -185,8 +293,10 @@ function deliveryRow(item) {
       const version = historyVersion;
       try {
         await exchange('/admin/deliveries/' + item.id + '/replay', 'POST');
-        if (version === historyVersion)
+        if (version === historyVersion) {
+          loadHealth();
           await loadHistory(cursors, 'Replay requested for ' + item.target + '. ');
+        }
       } catch (error) {
         if (version === historyVersion) $('historyMessage').textContent = error.message;
         replay.disabled = false;
@@ -257,11 +367,15 @@ function changePage(pages) {
 }
 $('newer').onclick = () => changePage(cursors.slice(0, -1));
 $('older').onclick = () => changePage([...cursors, nextCursor]);
-$('reload').onclick = () => loadHistory();
+$('reload').onclick = () => Promise.all([loadHistory(), loadHealth()]);
 if (window.seedHistory) {
+  $('seedHealth').hidden = false;
+  $('seedHealth').onclick = () => $('seedHistory').click();
   $('tryHistory').hidden = false;
   $('seedHistory').onclick = () => {
     window.seedHistory();
+    $('seedHealth').hidden = true;
+    loadHealth();
     $('tryHistory').hidden = true;
     $('filters').reset();
     loadHistory([''], 'Sample loaded. Select Failed to find the older delivery. ');

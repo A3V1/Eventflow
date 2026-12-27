@@ -35,6 +35,32 @@
 <label>Event ID<input id="event"></label><button id="lookup">Look up event</button>
 <pre id="output">No request yet.</pre><button id="copyResponse" class="secondary">Copy response</button></section>
 </div>
+<section id="health" aria-labelledby="healthTitle">
+  <div class="historyHeading">
+    <div><h2 id="healthTitle">Webhook health</h2><p id="healthWindow">Hourly outcomes across all destinations</p></div>
+    <div><button id="seedHealth" hidden>Load sample data</button> <button id="refreshHealth" class="secondary">Refresh health</button></div>
+  </div>
+  <p id="healthMessage" role="status"><a class="jump" href="#credentials">Load a project ↑</a> to monitor its webhooks.</p>
+  <div id="healthData" hidden>
+    <div class="healthStats">
+      <div>Success rate<strong id="healthRate"></strong><small id="healthOutcomes"></small></div>
+      <div>Mean HTTP time<strong id="healthLatency"></strong><small id="healthSamples"></small></div>
+      <div>Retries scheduled<strong id="healthRetries"></strong><small>Transient errors</small></div>
+      <div>In queue now<strong id="healthPending"></strong><small id="healthDue"></small></div>
+    </div>
+    <div class="chartLegend">
+      <span>Delivered</span><span>Failed</span><span>Retry</span>
+      <small id="healthDetail"></small>
+    </div>
+    <div id="healthChart" role="group" aria-label="Webhook outcomes per hour"></div>
+    <div class="axis"><span id="healthStart"></span><span>Current hour</span></div>
+    <div class="healthBanner" id="healthBanner">
+      <span id="healthSummary" role="status"></span>
+      <button id="inspectFailures" hidden>View failed deliveries →</button>
+    </div>
+    <small class="healthNote">Success rate counts completed outcomes. Replays add new outcomes and preserve past failures.</small>
+  </div>
+</section>
 <section id="history" aria-labelledby="historyTitle">
   <div class="historyHeading">
     <div><h2 id="historyTitle">Delivery history</h2>

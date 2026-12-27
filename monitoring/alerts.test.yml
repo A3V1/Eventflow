@@ -1,6 +1,30 @@
 rule_files: [alerts.yml]
 evaluation_interval: 5s
 tests:
+  - name: receiver outage triggers webhook alerts independently of Kafka and clears on recovery
+    interval: 5s
+    input_series:
+      - series: 'eventflow_webhook_failed{tenant="red"}'
+        values: '1x13 0x6'
+      - series: 'eventflow_webhook_overdue_seconds{tenant="red"}'
+        values: '31+5x13 0x6'
+      - series: 'eventflow_webhook_overdue_seconds{tenant="blue"}'
+        values: '30x20'
+      - series: eventflow_open_failures
+        values: '0x20'
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 25s
+        exp_samples: []
+      - expr: count(ALERTS{alertstate="firing",tenant="red"})
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count(ALERTS{alertstate="firing",tenant="red"})
+        eval_time: 60s
+        exp_samples: [{labels: '{}', value: 2}]
+      - expr: ALERTS
+        eval_time: 75s
+        exp_samples: []
   - name: sustained failures fire and clear after recovery
     interval: 5s
     input_series:

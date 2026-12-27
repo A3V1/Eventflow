@@ -13,6 +13,10 @@ import (
 )
 
 var (
+	webhookHTTPDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name: "eventflow_webhook_http_seconds", Help: "Duration of outbound webhook HTTP attempts, including retries.",
+		Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 6},
+	}, []string{"tenant", "result"})
 	activity      = promauto.NewCounterVec(prometheus.CounterOpts{Name: "eventflow_events_total", Help: "Event processing attempts by role and result."}, []string{"role", "result"})
 	requests      = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "eventflow_http_seconds", Help: "Gateway latency by route and HTTP status."}, []string{"route", "status"})
 	cacheOps      = promauto.NewCounterVec(prometheus.CounterOpts{Name: "eventflow_cache_total", Help: "Cache reads and limiter fallback."}, []string{"result"})

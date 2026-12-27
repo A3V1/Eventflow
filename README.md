@@ -20,6 +20,7 @@ The GitHub Pages demo simulates the workflow entirely in your tab. No signup or 
 4. Search recent events in **Event explorer**. The throughput chart shows activity observed while the dashboard is open.
 5. Open **Webhooks** to try the separate developer sandbox. Choose **Analytics (fails once)**, subscribe, send the example event, refresh deliveries and replay the failure. Leaving the page clears its simulation.
 6. Open [Delivery history](https://a3v1.github.io/Eventflow/developers.html#history) and choose **Load sample history**. Filter by **Failed** to find one failure behind 120 successes. Select its event ID to compare destinations, then replay Analytics. Email should stay at one attempt.
+7. Scroll up to **Webhook health**. After replay, the original failure stays in the trend and the open failure warning clears. You can also start from **Webhook health → Load sample data** in a fresh tab.
 
 For real Kafka processing, database transactions, WebSockets and monitoring, run the full stack below. The [Pages workflow](.github/workflows/pages.yml) publishes the static landing page and browser simulations. To preview it locally with Node.js and Python, run `node pages/build.mjs` and `python -m http.server 8000 --bind 127.0.0.1 --directory _site`.
 
@@ -38,7 +39,11 @@ Open a second window alongside the first to watch the same order progress. **Liv
 
 [Grafana](http://127.0.0.1:3000/d/eventflow) shows latency and Kafka lag. [Prometheus](http://127.0.0.1:9090/alerts) evaluates alerts. [Jaeger](http://127.0.0.1:16686/) shows distributed traces.
 
+For signed webhook integrations, open [Webhook health](http://127.0.0.1:8080/developers#health) and load the project with both keys. Check hourly outcomes, average HTTP time, retry activity and current queue delays. [The monitoring guide](SELF_HOSTING.md#monitor-webhook-health) explains the alert thresholds and how to test receiver recovery.
+
 ## Verify and stop
+
+To run the static demo regression test locally, install Node.js 20+ and Google Chrome. From the repository root run `node pages/build.mjs`, `npm --prefix tests/browser ci --ignore-scripts` and `npm --prefix tests/browser test`. The test mounts the built files under a project path in a headless browser and rejects unexpected network requests.
 
 With PowerShell 7, run the checks while the stack is idle and at least one unit of `flash` is available.
 

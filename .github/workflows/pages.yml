@@ -7,6 +7,7 @@ on:
       - 'pages/**'
       - 'internal/flow/developer/**'
       - 'internal/flow/console/**'
+      - 'tests/browser/**'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -32,6 +33,11 @@ jobs:
       - run: |
           node pages/build.mjs
           for file in _site/*.js; do node --check "$file" || exit 1; done
+      - name: Verify webhook health and replay in Chrome
+        working-directory: tests/browser
+        run: |
+          npm ci --ignore-scripts
+          npm test
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

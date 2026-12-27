@@ -393,3 +393,163 @@ section {
     font-size: 12px;
   }
 }
+#health {
+  --ok: #09784b;
+  --fail: #be3030;
+  --retry: #a45b00;
+}
+[data-theme='dark'] #health {
+  --ok: #4ed49b;
+  --fail: #ff8080;
+  --retry: #f3b855;
+}
+#health button {
+  margin: 0;
+}
+#healthMessage {
+  color: var(--text);
+  margin-bottom: 0;
+  font-size: 14px;
+}
+.healthStats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 20px 0;
+  overflow: hidden;
+}
+.healthStats > div {
+  padding: 18px 16px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.healthStats > div + div {
+  border-left: 1px solid var(--border);
+}
+.healthStats strong {
+  color: var(--ink);
+  font-size: clamp(22px, 2.3vw, 30px);
+  display: block;
+  letter-spacing: -0.04em;
+  margin: 3px 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.healthStats small,
+.healthNote,
+.axis,
+.chartLegend,
+.chartLegend small {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--text);
+}
+.chartLegend,
+.axis,
+.healthBanner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.chartLegend small {
+  margin-left: auto;
+}
+.chartLegend span:before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--ok);
+  border-radius: 2px;
+  margin-right: 5px;
+}
+.chartLegend span:nth-child(2):before {
+  background: var(--fail);
+}
+.chartLegend span:nth-child(3):before {
+  background: var(--retry);
+}
+#healthChart {
+  display: flex;
+  gap: clamp(2px, 0.45vw, 6px);
+  height: 120px;
+  margin: 12px 0 4px;
+  background: linear-gradient(var(--border) 1px, transparent 1px) 0 0/100% 33.333%;
+  border-bottom: 1px solid var(--border);
+}
+#healthChart button {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  border-radius: 3px;
+  padding: 0;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+#healthChart button:is(:focus, :hover) {
+  background: var(--border);
+  opacity: 1;
+  outline: 1px solid var(--blue);
+}
+#healthChart svg {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+#healthChart .delivered {
+  fill: var(--ok);
+}
+#healthChart .failed {
+  fill: var(--fail);
+}
+#healthChart .retries {
+  fill: var(--retry);
+}
+.axis,
+.healthBanner {
+  justify-content: space-between;
+}
+.healthBanner {
+  margin: 16px 0 8px;
+  background: var(--base);
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.healthBanner.attention {
+  color: var(--fail);
+  background: color-mix(in srgb, currentColor 6%, var(--base));
+  border-color: color-mix(in srgb, currentColor 30%, var(--border));
+}
+.healthBanner button {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+@media (max-width: 760px) {
+  #health {
+    padding: 16px;
+  }
+  .healthStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .healthStats > div {
+    padding: 12px;
+  }
+  .healthStats > div:nth-child(3) {
+    border-left: none;
+  }
+  .healthStats > div:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  .chartLegend small {
+    width: 100%;
+    min-height: 36px;
+  }
+  #health .historyHeading button {
+    padding: 10px;
+    font-size: 12px;
+  }
+}

@@ -119,19 +119,40 @@ func TestWebhookLifecycle(t *testing.T) {
 		if _, err := s.DB.Exec(ctx, "UPDATE events.deliveries SET due_at=now()"); err != nil {
 			t.Fatal(err)
 		}
-		if worked, err := s.deliverWebhook(ctx); err != nil || !worked {
-			t.Fatal(worked, err)
-		}
+		sendNextWebhook(t, s)
 	}
 	var deliveries []struct{ Status string }
 	if err := json.Unmarshal([]byte(call("GET", "/admin/deliveries", "", "project", 200)), &deliveries); err != nil || len(deliveries) != 2 || calls.Load() != 4 {
 		t.Fatal(err, deliveries, calls.Load())
 	}
+	checkHealth := func(open, delivered, attempts int) {
+		t.Helper()
+		var snapshot struct {
+			Queue struct{ Failed int }
+			Hours []struct{ Delivered, Failed, Retries, Timed int }
+		}
+		if err := json.Unmarshal([]byte(call("GET", "/admin/webhooks/health", "", "project", 200)), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		var successes, failures, retries, timed int
+		for _, hour := range snapshot.Hours {
+			successes += hour.Delivered
+			failures += hour.Failed
+			retries += hour.Retries
+			timed += hour.Timed
+		}
+		if snapshot.Queue.Failed != open || successes != delivered || failures != 1 || retries != 3 || timed != attempts {
+			t.Fatal(snapshot)
+		}
+	}
+	checkHealth(1, 1, 5)
 	path := "/admin/deliveries/" + stable.Load().(string) + "/replay"
 	call("POST", path, "", "project", 200)
-	if worked, err := s.deliverWebhook(ctx); !worked || err != nil || calls.Load() != 5 {
-		t.Fatal(worked, err)
+	sendNextWebhook(t, s)
+	if calls.Load() != 5 {
+		t.Fatal(calls.Load())
 	}
+	checkHealth(0, 2, 6)
 	call("POST", path, "", "project", 404)
 	call("DELETE", "/admin/subscriptions/"+first["id"], "", "project", 200)
 }

@@ -32,6 +32,18 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: 'Unresolved deliveries remain. Inspect Dead letters in EventFlow before replaying.'
+      - alert: EventFlowWebhookFailed
+        expr: eventflow_webhook_failed > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Failed webhooks remain. Check the receiver and replay failed destinations in Delivery history.'
+      - alert: EventFlowWebhookOverdue
+        expr: eventflow_webhook_overdue_seconds > 30
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: 'Webhooks are overdue. Check publisher capacity, target configuration and receiver latency.'
       - alert: EventFlowGatewayErrors
         expr: |
           sum(increase(eventflow_http_seconds_count{status=~"5.."}[2m]))

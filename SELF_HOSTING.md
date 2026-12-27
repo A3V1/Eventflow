@@ -102,6 +102,7 @@ Use `X-API-Key` for every route below. Admin routes also require `X-Admin-Key` f
 | GET /admin/subscriptions | List active and disabled subscriptions. |
 | DELETE /admin/subscriptions/{id} | Disable future sends and cancel queued deliveries. An in-flight request can still arrive. |
 | GET /admin/deliveries | Search delivery history, including attempt counts, results and whether the subscription is active. |
+| GET /admin/webhooks/health | Read the current webhook queue and 24 hourly outcome summaries for the authenticated project. |
 | POST /admin/deliveries/{id}/replay | Retry one failed delivery belonging to an active subscription. |
 
 A type matches exactly or uses `*` for all types in its source. The `app` source matches caller-supplied types. The `system` source matches internal workflow kinds such as `order.confirmed`. Sending an application event named `order.confirmed` cannot impersonate an internal payment or order transition. Subscriptions apply at processing time. Overlapping subscriptions each receive a delivery.
@@ -111,6 +112,27 @@ A type matches exactly or uses `*` for all types in its source. The `app` source
 `GET /admin/deliveries?status=failed&target=audit&limit=10` returns a JSON array, newest first. All parameters are optional. Combine `status` (pending, sending, delivered, failed or cancelled), `target` (exact name) and `event_id` (event UUID). The default limit is 100 and the allowed range is 1–100.
 
 When more matches exist, the response includes an `X-Next-Cursor` header. Pass that value as `cursor` on the next request with the same filters. Stop when the header is absent. The cursor uses the last visible delivery's creation time and ID for ordering. Replay can change a delivery's status while you browse. Omit the cursor to refresh from the newest match.
+
+## Monitor webhook health
+
+Open [Webhook health](http://127.0.0.1:8080/developers#health) with the project and admin keys. Select an hour to inspect delivered, failed and retry counts. The console requests a fresh snapshot every 30 seconds while this section is visible. These reads count toward the project's API quota. The browser sandbox uses simulated timings.
+
+The API returns a `queue` object and an `hours` array in chronological order. The newest hour is still in progress. The publisher records UTC hour boundaries and the browser displays local times. Rebuild the stack to run [migration 007](migrations/007.sql) before starting the updated publisher. Existing deliveries remain searchable. Historical measurements begin with the upgrade.
+
+- **Success rate** divides delivered outcomes by delivered plus failed outcomes. A successful replay adds a new outcome. Retries and cancellations stay out of the denominator. An empty period shows a dash.
+- **Mean HTTP time** divides the sum of `duration_us` by the sum of `timed` attempts, then converts to milliseconds. It includes HTTP retries and timeouts. Queue delays and failures before making an HTTP request are excluded.
+- **Retries scheduled** counts transient errors that led to another scheduled attempt.
+- **Queue** includes pending and in-flight work. The overdue age starts at the scheduled due time or the expiry of a send lease. The open failure count covers failed deliveries on active subscriptions, including failures older than the displayed hours.
+
+Each publisher process can send to four different target names at once per tenant. It limits each name to one in-flight request in that process. A stalled receiver can occupy one slot while another destination continues. Additional publisher replicas have separate limits. Retries can arrive after newer events, so receivers should handle reordering and repeated delivery IDs.
+
+### Test an outage
+
+Use the receiver stop and restart exercise above. Keep the receiver stopped until the delivery has failed and remained failed for one minute. Look for `EventFlowWebhookFailed` in [Prometheus alerts](http://127.0.0.1:9090/alerts). Restart the receiver, use **View failed deliveries** and replay that delivery. Verify the receiver log and refresh the console. The alert clears after Prometheus observes no remaining open failures. The red historical outcome stays visible.
+
+`EventFlowWebhookOverdue` fires if the oldest overdue age exceeds 30 seconds for another 30 seconds. Inspect publisher capacity and destination configuration. A scheduled retry with a future deadline is normal. The dashboard shows current conditions immediately, while Prometheus applies these waiting periods. The included stack evaluates alerts locally. External notifications need separate alert routing.
+
+The publisher exposes `eventflow_webhook_failed`, `eventflow_webhook_pending`, `eventflow_webhook_overdue_seconds` and the `eventflow_webhook_http_seconds` histogram. [Grafana](http://127.0.0.1:3000/d/eventflow) shows backlog, overdue age, HTTP outcomes per second and p95 latency. HTTP metrics start with the first outbound attempt.
 
 ## Running your own receiver
 

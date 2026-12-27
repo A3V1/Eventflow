@@ -28,13 +28,16 @@ func (s *Service) Monitor(ctx context.Context) error {
 	pending := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_pending_deliveries", Help: "Committed outbox rows awaiting publication."})
 	oldest := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_oldest_delivery_seconds", Help: "Age of the oldest queued outbox row, or zero when empty."})
 	failures := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_open_failures", Help: "Unresolved failed deliveries."})
+	webhookFailed := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_webhook_failed", Help: "Failed webhook deliveries on active subscriptions."})
+	webhookPending := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_webhook_pending", Help: "Queued or in-flight webhook deliveries."})
+	webhookOverdue := prometheus.NewGauge(prometheus.GaugeOpts{Name: "eventflow_webhook_overdue_seconds", Help: "Seconds past the oldest webhook due time or expired lease."})
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eventflow_consumer_lag", Help: "Kafka offsets remaining per group and partition."}, []string{"group", "topic", "partition"})
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "eventflow_monitor_up", Help: "Whether the last collection from this source succeeded."}, []string{"source"})
 	registry := prometheus.DefaultRegisterer
 	if s.Tenant != "" {
 		registry = prometheus.WrapRegistererWith(prometheus.Labels{"tenant": s.Tenant}, registry)
 	}
-	for _, metric := range []prometheus.Collector{pending, oldest, failures, lag, up} {
+	for _, metric := range []prometheus.Collector{pending, oldest, failures, webhookFailed, webhookPending, webhookOverdue, lag, up} {
 		registry.MustRegister(metric)
 		defer registry.Unregister(metric)
 	}
@@ -43,18 +46,23 @@ func (s *Service) Monitor(ctx context.Context) error {
 	defer ticker.Stop()
 	for {
 		dbCtx, cancel := context.WithTimeout(ctx, time.Second)
-		var count, age, open float64
-		err := s.DB.QueryRow(dbCtx, `SELECT count(*),
-            greatest(0, extract(epoch FROM now() - min(queued_at))),
-            (SELECT count(*) FROM events.failures WHERE resolved_at IS NULL)
-            FROM events.outbox`).Scan(&count, &age, &open)
+		var count, age, open, failed, queued, overdue float64
+		err := s.DB.QueryRow(dbCtx, `SELECT
+            (SELECT count(*) FROM events.outbox),
+            (SELECT greatest(0, extract(epoch FROM now() - min(queued_at))) FROM events.outbox),
+            (SELECT count(*) FROM events.failures WHERE resolved_at IS NULL),
+            failed, pending, overdue_seconds FROM (`+webhookQueue+`) q`).Scan(&count, &age, &open, &failed, &queued, &overdue)
 		cancel()
 		if err != nil {
 			count, age, open = math.NaN(), math.NaN(), math.NaN()
+			failed, queued, overdue = math.NaN(), math.NaN(), math.NaN()
 		}
 		pending.Set(count)
 		oldest.Set(age)
 		failures.Set(open)
+		webhookFailed.Set(failed)
+		webhookPending.Set(queued)
+		webhookOverdue.Set(overdue)
 		reportCollection(ctx, up, "postgres", err)
 
 		kafkaCtx, cancel := context.WithTimeout(ctx, 3*time.Second)

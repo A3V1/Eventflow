@@ -38,17 +38,17 @@ Wait-MonitoringCheck 'service health, queue measurements and process metrics' {
     $services = @(Read-GrafanaQuery 'up{job="eventflow"} == 1')
     $sources = @(Read-GrafanaQuery 'eventflow_monitor_up == 1')
     $groups = @(Read-GrafanaQuery 'count by (group) (eventflow_consumer_lag >= 0)')
-    $queues = @(Read-GrafanaQuery '{__name__=~"eventflow_pending_deliveries|eventflow_open_failures|eventflow_oldest_delivery_seconds"} >= 0')
+    $queues = @(Read-GrafanaQuery '{__name__=~"eventflow_pending_deliveries|eventflow_open_failures|eventflow_oldest_delivery_seconds|eventflow_webhook_failed|eventflow_webhook_pending|eventflow_webhook_overdue_seconds"} >= 0')
     $processes = @(Read-GrafanaQuery 'process_cpu_seconds_total and on(service) process_resident_memory_bytes')
     $services.Count -eq 7 -and $sources.Count -eq 2 -and $groups.Count -eq 5 -and
-        $queues.Count -eq 3 -and $processes.Count -eq 7
+        $queues.Count -eq 6 -and $processes.Count -eq 7
 } | Out-Null
 Wait-MonitoringCheck 'Prometheus alert evaluations' {
     $rules = (Invoke-RestMethod "$prometheus/api/v1/rules" -TimeoutSec 5).data.groups
     $flow = $rules | Where-Object name -eq 'eventflow'
-    @($flow.rules | Where-Object health -eq 'ok').Count -eq 6
+    @($flow.rules | Where-Object health -eq 'ok').Count -eq 8
 } | Out-Null
-Write-Host 'Prometheus is collecting all seven services and evaluating six rules.'
+Write-Host 'Prometheus is collecting all seven services and evaluating eight rules.'
 
 # A simulated decline runs the entire order workflow and releases its unit.
 $headers = @{ 'X-API-Key' = $ApiKey; 'Idempotency-Key' = [guid]::NewGuid().ToString(); 'Cache-Control' = 'no-cache' }
@@ -74,7 +74,7 @@ if ($order.reason -ne 'payment_declined' -or $order.reservation -ne 'released') 
     throw "Order $orderId did not release its reservation after the decline."
 }
 
-if ($dashboard.panels.Count -lt 14) { throw 'Incomplete EventFlow dashboard' }
+if ($dashboard.panels.Count -lt 18) { throw 'Incomplete EventFlow dashboard' }
 foreach ($panel in $dashboard.panels) {
     foreach ($target in $panel.targets) {
         Read-GrafanaQuery $target.expr | Out-Null

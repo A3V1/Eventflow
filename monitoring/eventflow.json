@@ -437,6 +437,131 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 15,
+      "title": "Webhook delivery backlog",
+      "description": "Outstanding webhook work. Failed counts include active subscriptions only.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (tenant) (eventflow_webhook_failed)",
+          "legendFormat": "Failed {{tenant}}"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (tenant) (eventflow_webhook_pending)",
+          "legendFormat": "Pending or sending {{tenant}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Oldest overdue webhook",
+      "description": "Seconds beyond a scheduled send time or lease expiry. Scheduled backoff does not count.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (tenant) (eventflow_webhook_overdue_seconds)",
+          "legendFormat": "Overdue {{tenant}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "title": "Webhook HTTP attempts per second",
+      "description": "Attempt outcomes include transient retries. Each replay adds a new observation.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tenant, result) (rate(eventflow_webhook_http_seconds_count[2m]))",
+          "legendFormat": "{{result}} {{tenant}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "title": "Webhook HTTP latency · p95",
+      "description": "Time spent waiting for HTTP responses, including timeouts. Excludes queue delay.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "eventflow-prom"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (tenant, le) (rate(eventflow_webhook_http_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{tenant}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
     }
   ]
 }
